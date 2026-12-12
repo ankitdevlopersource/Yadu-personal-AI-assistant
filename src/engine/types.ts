@@ -1,0 +1,257 @@
+export type AssistantCoreState = 'sleeping' | 'listening' | 'processing' | 'speaking' | 'offline';
+
+export type AssistantLanguage = 'auto' | 'en' | 'hi';
+
+export type AssistantPersonality = 'respectful' | 'friendly' | 'concise';
+
+export type ResponseLength = 'brief' | 'balanced' | 'detailed';
+
+export type ThemeId =
+  | 'classic-jarvis'
+  | 'neon-cyan'
+  | 'purple-ai'
+  | 'red-iron'
+  | 'green-matrix'
+  | 'custom';
+
+export interface ThemePalette {
+  id: ThemeId;
+  name: string;
+  accent: string;
+  accentSecondary: string;
+  glow: string;
+}
+
+export type OfflineModelId =
+  | 'yadu-rule-core'
+  | 'qwen2.5-0.5b-q4'
+  | 'llama-3.2-1b-q4'
+  | 'gemma-2-2b-q4';
+
+export interface OfflineModelOption {
+  id: OfflineModelId;
+  name: string;
+  sizeLabel: string;
+  ramRequiredMb: number;
+  description: string;
+  downloaded: boolean;
+}
+
+export interface ContactItem {
+  id: string;
+  name: string;
+  aliases: string[];
+  phone: string;
+  hasWhatsApp: boolean;
+}
+
+export interface PermissionSettings {
+  microphone: boolean;
+  contacts: boolean;
+  phoneCall: boolean;
+  notifications: boolean;
+}
+
+export interface YaduSettings {
+  assistantName: string;
+  wakeWord: string;
+  wakeWordEnabled: boolean;
+  wakeWordSensitivity: number;
+  voiceName: string;
+  speechRate: number;
+  speechPitch: number;
+  language: AssistantLanguage;
+  personality: AssistantPersonality;
+  responseLength: ResponseLength;
+  darkMode: boolean;
+  themeId: ThemeId;
+  customAccent: string;
+  customSecondary: string;
+  animationSpeed: number;
+  soundEffects: boolean;
+  activationSound: boolean;
+  backgroundListening: boolean;
+  offlineModel: OfflineModelId;
+  memoryEnabled: boolean;
+  notificationsEnabled: boolean;
+  autoListenOnStartup: boolean;
+  privacyNoCloudAudio: boolean;
+  permissions: PermissionSettings;
+}
+
+export interface NoteItem {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface TaskItem {
+  id: string;
+  title: string;
+  completed: boolean;
+  createdAt: number;
+}
+
+export interface ReminderItem {
+  id: string;
+  title: string;
+  dueLabel: string;
+  completed: boolean;
+  createdAt: number;
+}
+
+export interface TimerItem {
+  id: string;
+  label: string;
+  totalSeconds: number;
+  remainingSeconds: number;
+  running: boolean;
+  createdAt: number;
+}
+
+export interface AlarmItem {
+  id: string;
+  timeLabel: string;
+  label: string;
+  enabled: boolean;
+}
+
+export type RoutineActionType =
+  | 'set_dnd'
+  | 'open_app'
+  | 'start_timer'
+  | 'speak'
+  | 'check_battery'
+  | 'set_flashlight'
+  | 'set_bedtime';
+
+export interface RoutineAction {
+  type: RoutineActionType;
+  value: string;
+  label: string;
+}
+
+export interface AutomationRoutine {
+  id: string;
+  name: string;
+  triggerPhrase: string;
+  description: string;
+  actions: RoutineAction[];
+  enabled: boolean;
+}
+
+export interface DeviceState {
+  flashlight: boolean;
+  wifi: boolean;
+  bluetooth: boolean;
+  dnd: boolean;
+  bedtimeMode: boolean;
+  volume: number;
+  brightness: number;
+  batteryLevel: number;
+  batteryCharging: boolean;
+  storageUsedGb: number;
+  storageTotalGb: number;
+  ramAvailableMb: number;
+  ramTotalMb: number;
+  simAvailable: boolean;
+  whatsappInstalled: boolean;
+  lastOpenedApp: string | null;
+}
+
+export interface ConversationTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: number;
+  intent?: string;
+  mode: 'offline' | 'online';
+  actionSummary?: string;
+}
+
+export type PendingConversationFlow =
+  | {
+      type: 'call_disambiguate';
+      matches: ContactItem[];
+    }
+  | {
+      type: 'call_confirm';
+      contactName: string;
+      phone: string;
+    }
+  | {
+      type: 'whatsapp_disambiguate';
+      matches: ContactItem[];
+      draftMessage?: string;
+    }
+  | {
+      type: 'whatsapp_await_message';
+      contact: ContactItem;
+    }
+  | {
+      type: 'whatsapp_confirm_send';
+      contact: ContactItem;
+      message: string;
+    };
+
+export interface PendingConfirmation {
+  id: string;
+  actionType: 'call' | 'whatsapp' | 'delete_note' | 'clear_history';
+  description: string;
+  payload: string;
+}
+
+export interface OnlineActionRequest {
+  type: 'google_search' | 'youtube_search' | 'weather' | 'news' | 'maps' | 'open_url';
+  query: string;
+  url?: string;
+}
+
+export interface BrainContext {
+  settings: YaduSettings;
+  device: DeviceState;
+  isOnline: boolean;
+  contacts: ContactItem[];
+  notes: NoteItem[];
+  tasks: TaskItem[];
+  reminders: ReminderItem[];
+  timers: TimerItem[];
+  routines: AutomationRoutine[];
+  history: ConversationTurn[];
+  pendingFlow: PendingConversationFlow | null;
+  now?: Date;
+}
+
+export type BrainSideEffect =
+  | { type: 'wake_only' }
+  | { type: 'open_app'; appName: string; url?: string }
+  | { type: 'place_call'; contactName: string; phone: string }
+  | { type: 'open_whatsapp_chat'; contact: ContactItem; message?: string }
+  | { type: 'toggle_flashlight'; value: boolean }
+  | { type: 'toggle_wifi'; value: boolean }
+  | { type: 'toggle_bluetooth'; value: boolean }
+  | { type: 'toggle_dnd'; value: boolean }
+  | { type: 'set_bedtime'; value: boolean }
+  | { type: 'adjust_volume'; delta: number }
+  | { type: 'start_timer'; label: string; seconds: number }
+  | { type: 'stop_timers' }
+  | { type: 'add_alarm'; timeLabel: string; label: string }
+  | { type: 'add_note'; title: string; content: string }
+  | { type: 'add_task'; title: string }
+  | { type: 'add_reminder'; title: string; dueLabel: string }
+  | { type: 'run_routine'; routineId: string }
+  | { type: 'play_music'; mood?: string }
+  | { type: 'request_confirmation'; confirmation: PendingConfirmation }
+  | { type: 'online_action'; request: OnlineActionRequest };
+
+export interface BrainOutput {
+  intent: string;
+  language: 'en' | 'hi';
+  replyText: string;
+  speechText: string;
+  nextPendingFlow: PendingConversationFlow | null;
+  sideEffects: BrainSideEffect[];
+  actionSummary?: string;
+}

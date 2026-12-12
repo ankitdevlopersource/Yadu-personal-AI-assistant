@@ -1,0 +1,105 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_CONTACTS, DEFAULT_DEVICE_STATE, DEFAULT_ROUTINES, DEFAULT_SETTINGS } from './defaults';
+import { evaluateMathExpression, parseAndConvertText } from './mathAndUnits';
+import { DEVELOPER_INFO, processYaduCommand, stripWakeWord } from './yaduBrain';
+import type { BrainContext } from './types';
+
+function createBaseContext(overrides: Partial<BrainContext> = {}): BrainContext {
+  return {
+    isOnline: false,
+    now: new Date('2026-12-12T09:30:00'),
+    settings: DEFAULT_SETTINGS,
+    device: DEFAULT_DEVICE_STATE,
+    contacts: DEFAULT_CONTACTS,
+    notes: [],
+    tasks: [],
+    reminders: [],
+    timers: [],
+    routines: DEFAULT_ROUTINES,
+    history: [],
+    pendingFlow: null,
+    ...overrides,
+  };
+}
+
+test('wake word activation responds cleanly', () => {
+  const res = processYaduCommand('Yadu', createBaseContext());
+  assert.equal(res.intent, 'wake_word');
+  assert.equal(res.speechText, "Yes Sir, I'm listening.");
+});
+
+test('stripWakeWord extracts inline command after Hey Yadu', () => {
+  const parsed = stripWakeWord('Hey Yadu, YouTube open karo', 'Yadu');
+  assert.equal(parsed.matchedWakeWord, true);
+  assert.equal(parsed.remainder, 'YouTube open karo');
+});
+
+test('developer identity works offline in Hindi and English', () => {
+  const hi = processYaduCommand('Tumhe kisne banaya?', createBaseContext());
+  assert.equal(hi.intent, 'developer_identity');
+  assert.equal(hi.replyText, DEVELOPER_INFO.replyHindi);
+
+  const en = processYaduCommand('Who developed you?', createBaseContext());
+  assert.equal(en.intent, 'developer_identity');
+  assert.equal(en.replyText, DEVELOPER_INFO.replyEnglish);
+});
+
+test('calling workflow asks confirmation, handles duplicates, and confirms before placing call', () => {
+  // Single match with Hinglish variation
+  const step1 = processYaduCommand('Yadu, mummy ko call karo', createBaseContext());
+  assert.equal(step1.intent, 'call_confirm_prompt');
+  assert.equal(step1.replyText, 'Sir, kya main Mummy ko call kar doon?');
+  assert.equal(step1.nextPendingFlow?.type, 'call_confirm');
+
+  // Confirmation
+  const step2 = processYaduCommand('Yes', createBaseContext({ pendingFlow: step1.nextPendingFlow }));
+  assert.equal(step2.intent, 'call_execute');
+  assert.equal(step2.replyText, 'Calling Mummy.');
+  assert.equal(step2.sideEffects[0]?.type, 'place_call');
+
+  // Duplicate contacts disambiguation (Rahul Sharma vs Rahul Verma)
+  const dup = processYaduCommand('Yadu, Rahul ko call karo', createBaseContext());
+  assert.equal(dup.intent, 'call_disambiguate');
+  assert.equal(dup.nextPendingFlow?.type, 'call_disambiguate');
+
+  // Natural variation: "Please call my mother"
+  const nat = processYaduCommand('Please call my mother', createBaseContext());
+  assert.equal(nat.intent, 'call_confirm_prompt');
+  assert.equal(nat.replyText, 'Sir, kya main Mummy ko call kar doon?');
+});
+
+test('WhatsApp multi-turn message flow drafts, asks confirmation, and never falsely claims sent', () => {
+  const openWa = processYaduCommand('Yadu, WhatsApp chalao', createBaseContext());
+  assert.equal(openWa.intent, 'whatsapp_open');
+
+  const step1 = processYaduCommand('Yadu, Mummy ko WhatsApp message bhejo', createBaseContext());
+  assert.equal(step1.intent, 'whatsapp_ask_message');
+  assert.equal(step1.replyText, 'Sir, kya message bhejna hai?');
+
+  const step2 = processYaduCommand(
+    'Kal main tumse milne aaunga',
+    createBaseContext({ pendingFlow: step1.nextPendingFlow }),
+  );
+  assert.equal(step2.intent, 'whatsapp_confirm_prompt');
+  assert.match(step2.replyText, /Kal main tumse milne aaunga/);
+
+  const step3 = processYaduCommand('Yes, send it.', createBaseContext({ pendingFlow: step2.nextPendingFlow }));
+  assert.equal(step3.intent, 'whatsapp_open_prepared');
+  assert.equal(step3.sideEffects[0]?.type, 'open_whatsapp_chat');
+  assert.match(step3.replyText, /tap Send in WhatsApp/i);
+});
+
+test('relative Hinglish reminder schedules reminder and timer', () => {
+  const res = processYaduCommand('Yadu, mujhe 10 minute baad yaad dilana', createBaseContext());
+  assert.equal(res.intent, 'set_reminder_timer');
+  assert.ok(res.sideEffects.some((s) => s.type === 'add_reminder'));
+  assert.ok(res.sideEffects.some((s) => s.type === 'start_timer'));
+});
+
+test('safe offline math and unit converter work accurately', () => {
+  assert.equal(evaluateMathExpression('125 * 8 + 42'), 1042);
+  const conv = parseAndConvertText('convert 5 km to miles');
+  assert.ok(conv);
+  assert.equal(conv.toUnit, 'mi');
+});

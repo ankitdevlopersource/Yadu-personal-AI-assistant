@@ -1,0 +1,6 @@
+{
+  "name": "YADU — Personal Virtual AI Assistant",
+  "description": "Zero-API offline-first JARVIS-inspired personal virtual assistant with Hindi, English, and Hinglish voice intelligence, device control, automation routines, and full Android Kotlin/Jetpack Compose source.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": []
+}

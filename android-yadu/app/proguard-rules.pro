@@ -1,0 +1,4 @@
+-keep class com.ankityadav.yadu.** { *; }
+-keep class org.vosk.** { *; }
+-keep class ai.onnxruntime.** { *; }
+-dontwarn org.vosk.**
