@@ -190,8 +190,18 @@ interface SpeechRecognitionInstanceLike {
   abort?: () => void;
 }
 
+function sanitizeSpeechTranscript(raw: string): string {
+  return raw
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\b([a-z]{3,12})open\s+\1([a-z]*)/gi, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function createSpeechListener(callbacks: {
   continuous: boolean;
+  language?: 'auto' | 'en' | 'hi';
   onStart?: () => void;
   onInterim: (text: string) => void;
   onFinal: (text: string) => void;
@@ -214,7 +224,12 @@ export function createSpeechListener(callbacks: {
   const recognition = new RecCtor();
   recognition.continuous = false;
   recognition.interimResults = true;
-  recognition.lang = 'en-IN';
+  recognition.lang =
+    callbacks.language === 'hi'
+      ? 'hi-IN'
+      : callbacks.language === 'en'
+        ? 'en-US'
+        : 'en-IN';
 
   let started = false;
   let stoppedByUser = false;
@@ -236,14 +251,16 @@ export function createSpeechListener(callbacks: {
         interim += phrase;
       }
     }
-    if (interim.trim()) {
-      latestInterim = interim.trim();
-      callbacks.onInterim(latestInterim);
+    const cleanInterim = sanitizeSpeechTranscript(interim);
+    if (cleanInterim) {
+      latestInterim = cleanInterim;
+      callbacks.onInterim(cleanInterim);
     }
-    if (finalChunk.trim()) {
+    const cleanFinal = sanitizeSpeechTranscript(finalChunk);
+    if (cleanFinal) {
       emittedFinal = true;
       latestInterim = '';
-      callbacks.onFinal(finalChunk.trim());
+      callbacks.onFinal(cleanFinal);
     }
   };
 
@@ -252,10 +269,12 @@ export function createSpeechListener(callbacks: {
     if (ev.error === 'aborted' && stoppedByUser) return;
     if (ev.error === 'no-speech' && latestInterim.trim() && !emittedFinal) {
       emittedFinal = true;
-      const recovered = latestInterim.trim();
+      const recovered = sanitizeSpeechTranscript(latestInterim);
       latestInterim = '';
-      callbacks.onFinal(recovered);
-      return;
+      if (recovered) {
+        callbacks.onFinal(recovered);
+        return;
+      }
     }
     const friendly =
       ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
@@ -272,9 +291,11 @@ export function createSpeechListener(callbacks: {
     started = false;
     if (!emittedFinal && latestInterim.trim() && !stoppedByUser) {
       emittedFinal = true;
-      const recovered = latestInterim.trim();
+      const recovered = sanitizeSpeechTranscript(latestInterim);
       latestInterim = '';
-      callbacks.onFinal(recovered);
+      if (recovered) {
+        callbacks.onFinal(recovered);
+      }
     }
     callbacks.onEnd();
   };

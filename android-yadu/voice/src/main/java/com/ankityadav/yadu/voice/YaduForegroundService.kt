@@ -24,9 +24,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Permitted Android microphone foreground service for wake-word detection.
- * Displays a persistent notification, respects RECORD_AUDIO permission, feeds audio into
- * Vosk offline speech recognition when installed, emits WakeWordBus events, and
- * releases audio hardware cleanly on stop or failure.
+ * Completely releases AudioRecord whenever YaduVoiceRecognizer takes foreground control
+ * so OEM audio HALs never suffer microphone contention.
  */
 class YaduForegroundService : Service() {
 
@@ -86,47 +85,68 @@ class YaduForegroundService : Service() {
                 running.set(false)
                 return@Thread
             }
+            val buffer = ShortArray(minBuf)
+            val pcmBytes = ByteArray(minBuf * 2)
             var recorder: AudioRecord? = null
-            try {
-                recorder = AudioRecord(
+
+            fun releaseRecorder() {
+                try {
+                    if (recorder?.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                        recorder?.stop()
+                    }
+                    recorder?.release()
+                } catch (_: Exception) {
+                }
+                recorder = null
+            }
+
+            fun ensureRecorder(): AudioRecord? {
+                if (recorder != null) return recorder
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    return null
+                }
+                val created = AudioRecord(
                     MediaRecorder.AudioSource.VOICE_RECOGNITION,
                     sampleRate,
                     AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT,
                     minBuf * 2
                 )
-                if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-                    Log.e(TAG, "AudioRecord failed to initialize")
-                    running.set(false)
-                    return@Thread
+                if (created.state != AudioRecord.STATE_INITIALIZED) {
+                    created.release()
+                    return null
                 }
-                val buffer = ShortArray(minBuf)
-                val pcmBytes = ByteArray(minBuf * 2)
-                recorder.startRecording()
-                Log.d(TAG, "Background microphone audio loop started")
+                created.startRecording()
+                recorder = created
+                return created
+            }
 
+            try {
+                Log.d(TAG, "Background microphone audio loop started")
                 while (running.get()) {
                     if (WakeWordBus.isForegroundMicPaused()) {
-                        if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
-                            try {
-                                recorder.stop()
-                            } catch (_: Exception) {
-                            }
-                        }
+                        releaseRecorder()
                         try {
-                            Thread.sleep(200)
+                            Thread.sleep(60)
                         } catch (_: InterruptedException) {
                             break
                         }
                         continue
-                    } else if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                        try {
-                            recorder.startRecording()
-                        } catch (_: Exception) {
-                        }
                     }
 
-                    val read = recorder.read(buffer, 0, buffer.size)
+                    val activeRec = ensureRecorder()
+                    if (activeRec == null) {
+                        try {
+                            Thread.sleep(250)
+                        } catch (_: InterruptedException) {
+                            break
+                        }
+                        continue
+                    }
+
+                    val read = activeRec.read(buffer, 0, buffer.size)
                     if (read > 0) {
                         val voiceActive = wakeWordEngine.isVoiceEnergyActive(buffer, read)
                         if (voskReady) {
@@ -145,7 +165,6 @@ class YaduForegroundService : Service() {
                                 }
                             }
                         } else if (voiceActive) {
-                            // Energy detected without offline Vosk model weights
                             Log.v(TAG, "Voice energy detected in background service")
                         }
                     }
@@ -154,11 +173,7 @@ class YaduForegroundService : Service() {
                 Log.e(TAG, "SecurityException in audio loop: ${se.message}", se)
                 stopSelf()
             } finally {
-                try {
-                    recorder?.stop()
-                    recorder?.release()
-                } catch (_: Exception) {
-                }
+                releaseRecorder()
                 running.set(false)
             }
         }.apply { start() }

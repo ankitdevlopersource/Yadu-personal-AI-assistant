@@ -560,6 +560,7 @@ export default function App() {
 
     const listener = createSpeechListener({
       continuous: false,
+      language: settings.language,
       onStart: () => {
         if (sessionId !== activeMicSessionIdRef.current) return;
         isMicActiveRef.current = true;
@@ -618,7 +619,7 @@ export default function App() {
       setLatestResponse('Voice recognition is unavailable in this browser.');
       setActionBadge('Open Settings → Permissions to test microphone support');
     }
-  }, [settings.permissions.microphone, settings.activationSound]);
+  }, [settings.permissions.microphone, settings.activationSound, settings.language]);
 
   useEffect(() => {
     startVoiceSessionRef.current = startVoiceSession;
@@ -755,6 +756,7 @@ export default function App() {
           assistantName={settings.assistantName}
           animationSpeed={settings.animationSpeed}
           audioLevel={audioLevel}
+          paused={settingsOpen}
           onCoreClick={handleToggleMic}
         />
 

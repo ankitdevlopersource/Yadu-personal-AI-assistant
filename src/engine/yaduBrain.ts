@@ -216,9 +216,38 @@ function parseTimerDurationSeconds(text: string): { seconds: number; label: stri
   return { seconds, label: `${amount} ${unit}` };
 }
 
+export function cleanSpeechArtifacts(raw: string): string {
+  const collapsed = raw.trim().replace(/\s+/g, ' ');
+  if (!collapsed) return '';
+  return collapsed
+    .replace(/\b([a-z]{3,12})open\s+\1([a-z]*)/gi, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function extractYouTubeSearchQuery(raw: string): string {
+  const cleaned = raw
+    .replace(/\b(and|then|than)\s+play\s+(?:any\s+)?(?:one|first|a|the)?\s*(?:video|song|songs|music)?\b/gi, ' ')
+    .replace(/^(?:please\s+)?(?:open|launch|start|kholo)\s+(?:my\s+)?(?:youtube|you\s*tube|yt)\s*(?:and|&|then|than)?\s*/gi, ' ')
+    .replace(/\b(youtube|you\s*tube|yt|search|karo|dhundo|dikhao|bajao|sunao|chalao|kholo|open|on|in|par|pe|for|and|then|than|please)\b/gi, ' ')
+    .replace(/^\s*play\s+/i, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || 'trending music';
+}
+
+export function extractGoogleSearchQuery(raw: string): string {
+  const cleaned = raw
+    .replace(/^(?:please\s+)?(?:open|launch|kholo)\s+(?:google\s+)?(?:chrome|google|browser)\s*(?:and|&|then|than|mein|par)?\s*/gi, ' ')
+    .replace(/\b(google|chrome|browser|search|karo|find|look\s+up|on|in|par|pe|mein|for|and)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || raw.trim();
+}
+
 export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOutput {
   const now = ctx.now ?? new Date();
-  const trimmed = rawInput.trim();
+  const trimmed = cleanSpeechArtifacts(rawInput);
   const { matchedWakeWord, remainder } = stripWakeWord(trimmed, ctx.settings.wakeWord);
   const query = remainder || trimmed;
   const lower = query.toLowerCase();
@@ -673,7 +702,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 6. Greetings & Status
+  // 6. Greetings, Thanks & Capabilities
   if (/^(hi|hello|hey|namaste|good morning|good afternoon|good evening)\b/.test(lower)) {
     if (lower.includes('good morning')) {
       const msg = 'Good morning Sir! Have a productive day.';
@@ -687,6 +716,19 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     return { intent: 'greeting', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
+  if (/what\s+can\s+you\s+do|your\s+features|kya\s+kar\s+sakte/.test(lower)) {
+    const msg =
+      lang === 'hi'
+        ? 'Sir, main bina kisi AI API ke YouTube search aur apps khol sakta hoon, call aur WhatsApp prepare kar sakta hoon, reminders, timers, weather, flashlight aur maths solve kar sakta hoon.'
+        : 'I can open apps, search YouTube and Google, call contacts, prepare WhatsApp messages, set timers and reminders, check weather, calculate math, and work offline—without any cloud AI API, Sir.';
+    return { intent: 'capabilities', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
+  }
+
+  if (/\b(thank\s+you|thanks|shukriya|dhanyavaad)\b/.test(lower)) {
+    const msg = lang === 'hi' ? 'Aapka swagat hai, Sir!' : "You're welcome, Sir.";
+    return { intent: 'thanks', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
+  }
+
   if (/kaise ho|how are you|kya haal/.test(lower)) {
     const msg = 'Main bilkul theek hoon Sir. Aap bataiye, aaj main aapki kya help kar sakta hoon?';
     return { intent: 'smalltalk_status', language: 'hi', replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
@@ -694,6 +736,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
   // 7. Relative Reminders & Explicit Reminders
   if (/yaad\s+dilana|remind\s+me|reminder/.test(lower)) {
+    if (!ctx.settings.permissions.notifications) {
+      const msg = 'Timers & Alert notifications permission is disabled in Settings, Sir.';
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'notifications',
+      };
+    }
     const duration = parseTimerDurationSeconds(lower);
     if (duration) {
       const msg =
@@ -743,6 +797,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   }
 
   if (/\btimer\b/.test(lower)) {
+    if (!ctx.settings.permissions.notifications) {
+      const msg = 'Timers & Alert notifications permission is disabled in Settings, Sir.';
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'notifications',
+      };
+    }
     const parsed = parseTimerDurationSeconds(lower);
     if (parsed) {
       const msg =
@@ -762,6 +828,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   }
 
   if (/\balarm\b/.test(lower)) {
+    if (!ctx.settings.permissions.notifications) {
+      const msg = 'Timers & Alert notifications permission is disabled in Settings, Sir.';
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'notifications',
+      };
+    }
     const timeMatch = lower.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/i);
     const timeLabel = timeMatch ? timeMatch[1].toUpperCase() : '07:00 AM';
     const msg = `Alarm set for ${timeLabel}, Sir.`;
@@ -819,9 +897,14 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 11. Online Searches (Zero AI API)
-  const isChromeGoogle = /chrome\s+mein\s+google\s+search|google\s+(?:par|on|search)\b|^(?:search|find)\s+/.test(lower);
-  const isYoutubeSearch = /youtube/.test(lower) && /search|play|dhundho|dikhao|lectures|video/.test(lower);
+  // 11. Online Searches (Zero AI API, handles compound voice phrases)
+  const hasYouTube = /\b(youtube|you\s*tube|yt)\b/.test(lower);
+  const isYoutubeSearch =
+    (hasYouTube && /\b(search|play|dhundho|dhundo|dikhao|chalao|bajao|sunao|lectures?|video|songs?|gaana|gana|music|find)\b/.test(lower)) ||
+    /^(?:play|bajao|sunao)\s+(?:a\s+|any\s+)?(?:song|music|gaana)\b/.test(lower);
+  const isChromeGoogle =
+    !hasYouTube &&
+    (/chrome\b.*\bsearch\b|google\s*(?:par|pe|on|mein|search)\b|^(?:search|find|look\s+up|google)\s+/.test(lower));
   const isWeather = /weather|mausam|temperature/.test(lower);
   const isMapsNavigate = /navigate\s+to|directions\s+to/.test(lower);
 
@@ -863,20 +946,20 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
           missingPermission: 'appLaunch',
         };
       }
-      const cleaned = query.replace(/youtube|par|on|mein|search|karo/gi, '').trim() || 'YADU';
+      const cleaned = extractYouTubeSearchQuery(query);
       const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleaned)}`;
       return {
         intent: 'online_youtube',
         language: lang,
         replyText: `Searching YouTube for "${cleaned}", Sir.`,
-        speechText: `Searching YouTube for "${cleaned}", Sir.`,
+        speechText: `Searching YouTube for ${cleaned}, Sir.`,
         nextPendingFlow: null,
         sideEffects: [{ type: 'online_action', request: { type: 'youtube_search', query: cleaned, url } }],
       };
     }
 
     if (isWeather) {
-      const cityMatch = query.match(/(?:in|of|at|ka|ki)\s+([a-zA-Z\s]{2,24})/i);
+      const cityMatch = query.match(/(?:in|of|at|ka|ki|for)\s+([a-zA-Z\s]{2,24})/i);
       const city = cityMatch?.[1]?.trim() || 'Nawada';
       return {
         intent: 'online_weather',
@@ -925,13 +1008,13 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
         missingPermission: 'appLaunch',
       };
     }
-    const searchQ = query.replace(/chrome\s+mein|google\s*(?:par|on)?|search\s*(?:karo)?/gi, '').trim() || 'YADU';
+    const searchQ = extractGoogleSearchQuery(query);
     const url = `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`;
     return {
       intent: 'online_google',
       language: lang,
       replyText: `Searching Google for "${searchQ}", Sir.`,
-      speechText: `Searching Google for "${searchQ}", Sir.`,
+      speechText: `Searching Google for ${searchQ}, Sir.`,
       nextPendingFlow: null,
       sideEffects: [{ type: 'online_action', request: { type: 'google_search', query: searchQ, url } }],
     };

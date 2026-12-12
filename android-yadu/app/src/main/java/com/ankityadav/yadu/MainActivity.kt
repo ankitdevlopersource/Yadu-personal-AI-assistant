@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -28,6 +29,13 @@ class MainActivity : ComponentActivity() {
         viewModel.onPermissionsResult(results)
     }
 
+    private val speechDialogFallbackLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        viewModel.onSystemSpeechDialogResult(matches?.firstOrNull())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -44,6 +52,10 @@ class MainActivity : ComponentActivity() {
                                 if (event.enable) startVoiceForegroundService()
                                 else stopVoiceForegroundService()
                             }
+                            is YaduUiEvent.LaunchSystemSpeechDialog -> {
+                                runCatching { speechDialogFallbackLauncher.launch(event.intent) }
+                                    .onFailure { viewModel.onSystemSpeechDialogResult(null) }
+                            }
                         }
                     }
                 }
@@ -52,12 +64,13 @@ class MainActivity : ComponentActivity() {
             YaduMainScreen(
                 uiState = uiState,
                 onCoreOrMicClick = { viewModel.onCoreOrMicClicked() },
-                onSubmitCommand = { rawText -> viewModel.submitCommand(rawText) },
                 onConfirmYes = { viewModel.submitCommand("Yes") },
                 onConfirmNo = { viewModel.submitCommand("No") },
                 onRequestPermissions = { viewModel.requestPermissionsExplicitly() },
+                onUpdatePermissions = { perms -> viewModel.updatePermissions(perms) },
                 onToggleBackgroundListening = { enable -> viewModel.toggleBackgroundListening(enable) },
                 onToggleActivationSound = { enable -> viewModel.toggleActivationSound(enable) },
+                onUpdateSpeechRate = { rate -> viewModel.updateSpeechRate(rate) },
                 onUpdateLanguage = { code -> viewModel.updateLanguage(code) },
                 onUpdateTheme = { themeId -> viewModel.updateTheme(themeId) }
             )

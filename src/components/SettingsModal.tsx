@@ -206,7 +206,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="YADU Settings"
-      className="fixed inset-0 z-50 bg-[#040509]/95 backdrop-blur-md flex flex-col"
+      className="fixed inset-0 z-50 bg-[#040509] flex flex-col"
     >
       {/* Top Settings Header */}
       <div className="border-b border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-4 shrink-0">
@@ -1036,12 +1036,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="text-base font-semibold text-white">
-                    Native Android Kotlin Project
+                    Native Android Kotlin Project (Siri UI + Voice Fixes)
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
-                    Build the native Android APK via GitHub Actions on `ankitdevlopersource/Yadu-personal-AI-assistant` or Android Studio.
+                    Updated `android-yadu/` codebase. Download the ZIP and commit to `ankitdevlopersource/Yadu-personal-AI-assistant` to build a fresh APK via GitHub Actions.
                   </p>
                 </div>
+                <a
+                  href="/api/android-bundle.zip"
+                  download="yadu-android-source.zip"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-slate-950 whitespace-nowrap shrink-0 min-h-[40px]"
+                  style={{ backgroundColor: palette.accent }}
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Download Android Project (.zip)</span>
+                </a>
               </div>
 
               {androidFiles.length > 0 ? (

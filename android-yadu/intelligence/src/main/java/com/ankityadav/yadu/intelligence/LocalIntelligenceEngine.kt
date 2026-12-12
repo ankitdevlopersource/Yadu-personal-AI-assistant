@@ -15,8 +15,10 @@ import com.ankityadav.yadu.devicecontrol.PhoneControlManager
 import com.ankityadav.yadu.online.OnlineAssistantBridge
 import com.ankityadav.yadu.whatsapp.WhatsAppController
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 sealed interface PendingFlow {
     data class CallConfirm(val contactName: String, val phone: String) : PendingFlow
@@ -33,6 +35,7 @@ class LocalIntelligenceEngine(
     private val routineExecutor: RoutineExecutor = RoutineExecutor(context, phoneControl)
 ) {
     private var pendingFlow: PendingFlow? = null
+    private val localNotesPrefs = context.getSharedPreferences("yadu_local_notes", Context.MODE_PRIVATE)
 
     fun recommendModelTier(): String {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -50,11 +53,16 @@ class LocalIntelligenceEngine(
     }
 
     fun process(input: String, isOnline: Boolean, settings: YaduSettings): BrainResult {
-        val raw = input.trim()
+        val raw = cleanSpeechArtifacts(input)
         Log.d(TAG, "process() input='$raw', isOnline=$isOnline")
 
         if (raw.isEmpty()) {
-            return BrainResult("empty", "Please say or type a command, Sir.", "Please say or type a command, Sir.", actionSuccess = false)
+            return BrainResult(
+                intent = "empty",
+                displayText = "Please tap the orb and speak a command, Sir.",
+                speechText = "Please tap the orb and speak a command, Sir.",
+                actionSuccess = false
+            )
         }
 
         val wakeStripped = stripWakeWord(raw, settings.wakeWord)
@@ -64,27 +72,27 @@ class LocalIntelligenceEngine(
                 intent = "wake_word",
                 displayText = "Yes Sir, I'm listening.",
                 speechText = "Yes Sir, I'm listening.",
-                requiresFollowUpListening = true
+                requiresFollowUpListening = settings.permissions.autoFollowUp
             )
         }
 
         val effectiveRaw = wakeStripped.command
-        val lower = effectiveRaw.lowercase()
+        val lower = effectiveRaw.lowercase(Locale.ENGLISH)
         val isHindi = settings.languageCode == "hi" ||
-            lower.contains("kya") || lower.contains("kisne") ||
-            lower.contains("batao") || lower.contains("kholo") ||
-            lower.contains("karo") || lower.contains("badhao") ||
-            lower.contains("kam") || lower.contains("bhejo") ||
-            lower.contains("kitni") || lower.contains("chalao")
+            Regex("\\b(kya|kisne|batao|kholo|karo|badhao|kam|bhejo|kitni|chalao|kaise|naam|chutkula|tarikh|samay|baje|mausam|gana|gaana|bajao)\\b")
+                .containsMatchIn(lower)
+        val perms = settings.permissions
 
         // 1. Multi-turn pending confirmation / WhatsApp drafting
         when (val flow = pendingFlow) {
             is PendingFlow.CallConfirm -> {
-                if (lower.startsWith("yes") || lower.startsWith("haan") || lower == "ok") {
+                if (lower.startsWith("yes") || lower.startsWith("haan") || lower == "ok" || lower == "sure") {
                     pendingFlow = null
+                    if (!perms.phoneCall) {
+                        return permissionDeniedResult("phoneCall", "Phone Call permission is turned off in Settings, Sir.")
+                    }
                     val placed = callingManager.placeCallOrOpenDialer(flow.phone)
-                    val msg = if (placed) "Calling ${flow.contactName}." else "Opening dialer for ${flow.contactName}, Sir."
-                    Log.d(TAG, "CallConfirm executed: placed=$placed")
+                    val msg = if (placed) "Calling ${flow.contactName}, Sir." else "Opening dialer for ${flow.contactName}, Sir."
                     return BrainResult("call_execute", msg, msg)
                 } else if (lower.startsWith("no") || lower.startsWith("nahi") || lower.contains("cancel") || lower.contains("ruko")) {
                     pendingFlow = null
@@ -100,11 +108,20 @@ class LocalIntelligenceEngine(
                 }
                 pendingFlow = PendingFlow.WhatsAppConfirmSend(flow.contact, effectiveRaw)
                 val msg = "Sir, ${flow.contact.displayName} ko ye message bhejna hai: $effectiveRaw. Kya main ise WhatsApp par bhej doon?"
-                return BrainResult("whatsapp_confirm", msg, msg, requiresConfirmation = true, requiresFollowUpListening = true)
+                return BrainResult(
+                    intent = "whatsapp_confirm",
+                    displayText = msg,
+                    speechText = msg,
+                    requiresConfirmation = true,
+                    requiresFollowUpListening = perms.autoFollowUp
+                )
             }
             is PendingFlow.WhatsAppConfirmSend -> {
                 if (lower.startsWith("yes") || lower.startsWith("haan") || lower.contains("send") || lower == "ok") {
                     pendingFlow = null
+                    if (!perms.whatsapp) {
+                        return permissionDeniedResult("whatsapp", "WhatsApp permission is turned off in Settings, Sir.")
+                    }
                     val opened = whatsAppController.openChatWithPreparedMessage(flow.contact.phoneNumber, flow.message)
                     val msg = if (opened) {
                         "WhatsApp opened with your prepared message for ${flow.contact.displayName}, Sir. Please tap Send in WhatsApp."
@@ -124,6 +141,7 @@ class LocalIntelligenceEngine(
 
         // 2. Developer Identity (Offline)
         if (lower.contains("who developed") || lower.contains("who created") ||
+            lower.contains("who made you") || lower.contains("who built you") ||
             lower.contains("your developer") || lower.contains("tumhe kisne banaya") ||
             lower.contains("kisne banaya") || lower.contains("developer kaun")
         ) {
@@ -131,21 +149,91 @@ class LocalIntelligenceEngine(
             return BrainResult("developer_identity", reply, reply)
         }
 
-        // 3. Flashlight / Torch (Offline)
+        // 3. Compound YouTube / Song Play & Search Commands (check BEFORE generic app opener!)
+        val hasYouTube = Regex("\\b(youtube|you\\s*tube|yt)\\b").containsMatchIn(lower)
+        val hasSearchOrPlay = Regex("\\b(search|dhundo|chalao|play|bajao|sunao|video|song|songs|gaana|gana|music|find|look\\s+up)\\b")
+            .containsMatchIn(lower)
+        if ((hasYouTube && hasSearchOrPlay) || Regex("^(?:play|bajao|sunao)\\s+(?:a\\s+|any\\s+)?(?:song|music|gaana)\\b").containsMatchIn(lower)) {
+            if (!perms.onlineAccess) {
+                return permissionDeniedResult("onlineAccess", "Online Search permission is disabled in Settings, Sir.")
+            }
+            if (!perms.appLaunch) {
+                return permissionDeniedResult("appLaunch", "App & Website Launch permission is disabled in Settings, Sir.")
+            }
+            if (!isOnline) {
+                return BrainResult(
+                    intent = "offline",
+                    displayText = "Offline Mode active, Sir. Connect to internet to play or search YouTube.",
+                    speechText = "Offline Mode active, Sir.",
+                    actionSuccess = false
+                )
+            }
+            val ytQuery = extractYouTubeSearchQuery(effectiveRaw)
+            val wantsPlay = Regex("\\b(play|bajao|sunao)\\b").containsMatchIn(lower)
+            val ok = onlineBridge.searchYouTube(ytQuery, autoPlayHint = wantsPlay)
+            val msg = if (ok) {
+                if (wantsPlay) "Playing $ytQuery on YouTube, Sir." else "Searching YouTube for $ytQuery, Sir."
+            } else {
+                "Unable to open YouTube right now, Sir."
+            }
+            return BrainResult("youtube_search", msg, msg, actionSuccess = ok)
+        }
+
+        // 4. Compound Chrome / Google Search Commands
+        val isGoogleSearch = Regex("\\bchrome\\b.*\\bsearch\\b|\\bgoogle\\b.*\\b(search|par|pe|kya|who|what|find)\\b|^(?:search|find|look\\s+up|google)\\s+")
+            .containsMatchIn(lower)
+        if (isGoogleSearch && !hasYouTube) {
+            if (!perms.onlineAccess) {
+                return permissionDeniedResult("onlineAccess", "Online Search permission is disabled in Settings, Sir.")
+            }
+            if (!perms.appLaunch) {
+                return permissionDeniedResult("appLaunch", "App & Website Launch permission is disabled in Settings, Sir.")
+            }
+            if (!isOnline) {
+                return BrainResult("offline", "Offline Mode active, Sir. Connect to internet for Google search.", "Offline Mode active, Sir.", actionSuccess = false)
+            }
+            val googleQuery = extractGoogleSearchQuery(effectiveRaw)
+            val ok = onlineBridge.searchWeb(googleQuery)
+            val msg = if (ok) "Searching Google for $googleQuery, Sir." else "Unable to open browser for search, Sir."
+            return BrainResult("google_search", msg, msg, actionSuccess = ok)
+        }
+
+        // 5. Maps Navigation
+        if (lower.contains("navigate") || lower.contains("directions") || lower.contains("rasta")) {
+            if (!perms.onlineAccess) {
+                return permissionDeniedResult("onlineAccess", "Online Search permission is disabled in Settings, Sir.")
+            }
+            if (!perms.appLaunch) {
+                return permissionDeniedResult("appLaunch", "App & Website Launch permission is disabled in Settings, Sir.")
+            }
+            val dest = effectiveRaw
+                .replace(Regex("(?i)\\b(open|maps|google maps|and|navigate|to|directions|mein|ka|rasta|batao|show)\\b"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (dest.isNotBlank()) {
+                if (!isOnline) {
+                    return BrainResult("offline", "Offline Mode active, Sir. Connect to internet for navigation.", "Offline Mode active, Sir.", actionSuccess = false)
+                }
+                val ok = onlineBridge.openMaps(dest)
+                val msg = if (ok) "Opening Maps navigation to $dest, Sir." else "Google Maps is unavailable on this device, Sir."
+                return BrainResult("maps_nav", msg, msg, actionSuccess = ok)
+            }
+        }
+
+        // 6. Flashlight / Torch (Offline)
         if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("flash light") || lower.contains("batti")) {
             val turnOff = lower.contains("off") || lower.contains("band") || lower.contains("bujhao") || lower.contains("disable")
             val on = !turnOff
             val ok = phoneControl.setFlashlight(on)
             val msg = if (ok) {
-                if (isHindi) "Sir, torch ${if (on) "on" else "off"} kar di hai." else "Flashlight ${if (on) "on" else "off"}, Sir."
+                if (isHindi) "Sir, torch ${if (on) "on" else "off"} kar di hai." else "Flashlight turned ${if (on) "on" else "off"}, Sir."
             } else {
                 "Flashlight unavailable on this device, Sir."
             }
-            Log.d(TAG, "Action=flashlight($on) result=$ok")
             return BrainResult("flashlight", msg, msg, actionSuccess = ok)
         }
 
-        // 4. Volume Control (Offline)
+        // 7. Volume Control (Offline)
         if (lower.contains("volume") || lower.contains("awaaz") || lower.contains("awaz") || lower.contains("sound")) {
             val isDown = lower.contains("down") || lower.contains("decrease") || lower.contains("kam") ||
                 lower.contains("low") || lower.contains("slow") || lower.contains("ghatao") || lower.contains("reduce")
@@ -162,12 +250,11 @@ class LocalIntelligenceEngine(
                 } else {
                     "Unable to adjust volume, Sir."
                 }
-                Log.d(TAG, "Action=volume(up=$isUp) level=$level pct=$pct")
                 return BrainResult("volume", msg, msg, actionSuccess = ok)
             }
         }
 
-        // 5. Battery Status (Offline)
+        // 8. Battery Status (Offline)
         if (lower.contains("battery")) {
             val pct = phoneControl.getBatteryPercentage()
             val msg = if (pct >= 0) {
@@ -175,98 +262,98 @@ class LocalIntelligenceEngine(
             } else {
                 "Unable to read battery percentage, Sir."
             }
-            Log.d(TAG, "Action=battery pct=$pct")
             return BrainResult("battery", msg, msg, actionSuccess = pct >= 0)
         }
 
-        // 6. Routines (Offline)
+        // 9. Routines (Offline)
         if (lower.contains("study mode")) {
             val msg = routineExecutor.runStudyMode()
             return BrainResult("routine_study", msg, msg)
         }
-        if (lower.contains("good night")) {
+        if (lower.contains("good night") || lower.contains("shubh ratri")) {
             val msg = routineExecutor.runGoodNight()
             return BrainResult("routine_night", msg, msg)
         }
 
-        // 7. Timer (Offline)
+        // 10. Alarm & Timer (Offline)
+        if (Regex("\\balarm\\b").containsMatchIn(lower)) {
+            if (!perms.notifications) {
+                return permissionDeniedResult("notifications", "Timers & Alerts permission is turned off in Settings, Sir.")
+            }
+            val parsedAlarm = parseAlarmTime(lower)
+            val ok = phoneControl.setAlarm(parsedAlarm.first, parsedAlarm.second, "YADU Alarm")
+            val formattedTime = String.format(Locale.ENGLISH, "%02d:%02d", parsedAlarm.first, parsedAlarm.second)
+            val msg = if (ok) {
+                "Setting alarm for $formattedTime, Sir."
+            } else {
+                "No clock app found to set alarm, Sir."
+            }
+            return BrainResult("alarm", msg, msg, actionSuccess = ok)
+        }
+
         if (lower.contains("timer")) {
+            if (!perms.notifications) {
+                return permissionDeniedResult("notifications", "Timers & Alerts permission is turned off in Settings, Sir.")
+            }
+            val hours = Regex("(\\d+)\\s*(hour|hours|hr|hrs|ghanta|ghante)").find(lower)?.groupValues?.get(1)?.toIntOrNull()
             val mins = Regex("(\\d+)\\s*(min|minute|minutes|minat)").find(lower)?.groupValues?.get(1)?.toIntOrNull()
             val secs = Regex("(\\d+)\\s*(sec|second|seconds)").find(lower)?.groupValues?.get(1)?.toIntOrNull()
             val totalSecs = when {
+                hours != null -> hours * 3600
                 mins != null -> mins * 60
                 secs != null -> secs
                 else -> 60
             }
             val ok = phoneControl.startTimer(totalSecs, "YADU Timer")
-            val msg = if (ok) "Timer set for $totalSecs seconds, Sir." else "No clock app found to start timer, Sir."
+            val msg = if (ok) "Timer started for $totalSecs seconds, Sir." else "No clock app found to start timer, Sir."
             return BrainResult("timer", msg, msg, actionSuccess = ok)
         }
 
-        // 8. Online Search: YouTube search / Google search / Maps navigation
-        if ((lower.contains("search") || lower.contains("dhundo") || lower.contains("chalao") || lower.contains("play")) && lower.contains("youtube")) {
-            val query = effectiveRaw
-                .replace(Regex("(?i)\\b(youtube|par|pe|on|in|search|karo|play|chalao|dhundo)\\b"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (query.isNotBlank()) {
-                if (!isOnline) {
-                    return BrainResult("offline", "Offline Mode active, Sir. Connect to internet to search YouTube.", "Offline Mode active, Sir.", actionSuccess = false)
-                }
-                val ok = onlineBridge.searchYouTube(query)
-                val msg = if (ok) "Searching YouTube for $query, Sir." else "Unable to open YouTube search, Sir."
-                return BrainResult("youtube_search", msg, msg, actionSuccess = ok)
+        // 11. Local Notes (Offline)
+        if (Regex("(?:save|take|write|create|add|likho)\\s+(?:a\\s+)?note\\b").containsMatchIn(lower)) {
+            val noteBody = effectiveRaw.replace(Regex("(?i)^.*?(?:save|take|write|create|add|likho)\\s+(?:a\\s+)?note[:\\s-]*"), "").trim()
+            if (noteBody.isNotBlank()) {
+                saveLocalNote(noteBody)
+                val msg = "Note saved locally, Sir: $noteBody"
+                return BrainResult("save_note", msg, msg)
             }
         }
-
-        if (lower.contains("google") && (lower.contains("search") || lower.contains("kya") || lower.contains("who") || lower.contains("what"))) {
-            val query = effectiveRaw
-                .replace(Regex("(?i)\\b(google|search|karo|on|par)\\b"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (!isOnline) {
-                return BrainResult("offline", "Offline Mode active, Sir. Connect to internet for Google search.", "Offline Mode active, Sir.", actionSuccess = false)
+        if (Regex("\\b(read|show|list|mere)\\b.*\\bnotes?\\b").containsMatchIn(lower)) {
+            val notes = readLocalNotes()
+            val msg = if (notes.isEmpty()) {
+                "You have no saved notes right now, Sir."
+            } else {
+                "Your latest notes, Sir: ${notes.takeLast(3).reversed().joinToString(". ")}"
             }
-            val finalQuery = query.ifBlank { effectiveRaw }
-            val ok = onlineBridge.searchWeb(finalQuery)
-            val msg = if (ok) "Searching Google for $finalQuery, Sir." else "Unable to open browser for search, Sir."
-            return BrainResult("google_search", msg, msg, actionSuccess = ok)
+            return BrainResult("read_notes", msg, msg)
         }
 
-        if (lower.contains("navigate") || lower.contains("directions") || lower.contains("rasta")) {
-            val dest = effectiveRaw
-                .replace(Regex("(?i)\\b(navigate|to|directions|maps|mein|ka|rasta|batao)\\b"), " ")
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (dest.isNotBlank()) {
-                if (!isOnline) {
-                    return BrainResult("offline", "Offline Mode active, Sir. Connect to internet for navigation.", "Offline Mode active, Sir.", actionSuccess = false)
-                }
-                val ok = onlineBridge.openMaps(dest)
-                val msg = if (ok) "Opening Maps navigation to $dest, Sir." else "Google Maps is unavailable on this device, Sir."
-                return BrainResult("maps_nav", msg, msg, actionSuccess = ok)
+        // 12. WhatsApp Voice Workflow
+        if (lower.contains("whatsapp") || lower.contains("whats app") || lower.contains("watsapp")) {
+            if (!perms.whatsapp) {
+                return permissionDeniedResult("whatsapp", "WhatsApp permission is disabled in Settings, Sir.")
             }
-        }
-
-        // 9. WhatsApp Voice Workflow
-        if (lower.contains("whatsapp") || lower.contains("whats app")) {
             if (!whatsAppController.isWhatsAppInstalled()) {
                 return BrainResult("whatsapp_missing", "WhatsApp is not installed on this device, Sir.", "WhatsApp is not installed, Sir.", actionSuccess = false)
             }
             val wantsDirectOpen = (lower.contains("kholo") || lower.contains("open") || lower.contains("chalao") || lower == "whatsapp") &&
                 !lower.contains("message") && !lower.contains("bhejo") && !lower.contains("chat")
             if (wantsDirectOpen) {
-                Log.d(TAG, "Command parsed -> intent=OPEN_APP target=whatsapp")
+                if (!perms.appLaunch) {
+                    return permissionDeniedResult("appLaunch", "App Launch permission is disabled in Settings, Sir.")
+                }
                 val ok = whatsAppController.openWhatsApp()
                 val msg = if (ok) "Opening WhatsApp, Sir." else "Unable to open WhatsApp, Sir."
-                Log.d(TAG, "Action=OPEN_APP(whatsapp) result=$ok")
                 return BrainResult("OPEN_APP", msg, msg, actionSuccess = ok)
             }
+            if (!perms.contacts) {
+                return permissionDeniedResult("contacts", "Contacts permission is disabled in Settings, Sir.")
+            }
             if (!callingManager.hasContactsPermission()) {
-                return BrainResult("perm", "Please grant Contacts permission in Settings, Sir.", "Please grant Contacts permission, Sir.", actionSuccess = false)
+                return BrainResult("perm", "Please grant Android Contacts permission in Settings, Sir.", "Please grant Contacts permission, Sir.", actionSuccess = false)
             }
             val cleaned = lower
-                .replace(Regex("\\b(whats\\s*app|whatsapp|message|bhejo|send|ko|to|karo|please)\\b"), " ")
+                .replace(Regex("\\b(whats\\s*app|whatsapp|watsapp|message|bhejo|send|ko|to|karo|please)\\b"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             val matches = callingManager.searchContacts(cleaned)
@@ -274,20 +361,22 @@ class LocalIntelligenceEngine(
                 return BrainResult("wa_no_contact", "Contact not found in your address book, Sir.", "Contact not found, Sir.", actionSuccess = false)
             }
             pendingFlow = PendingFlow.WhatsAppAskMessage(matches.first())
-            return BrainResult(
-                intent = "wa_ask_msg",
-                displayText = "Sir, ${matches.first().displayName} ko kya message bhejna hai?",
-                speechText = "Sir, ${matches.first().displayName} ko kya message bhejna hai?",
-                requiresFollowUpListening = true
-            )
+            val msg = "Sir, ${matches.first().displayName} ko kya message bhejna hai?"
+            return BrainResult("wa_ask_msg", msg, msg, requiresFollowUpListening = perms.autoFollowUp)
         }
 
-        // 10. Calling Voice Workflow
-        if (lower.contains("call") || lower.contains("phone lagao") || lower.contains("dial")) {
+        // 13. Calling Voice Workflow
+        if (Regex("\\b(call|dial|dialer)\\b").containsMatchIn(lower) || lower.contains("phone lagao")) {
             if (lower.contains("dialer")) {
+                if (!perms.appLaunch) {
+                    return permissionDeniedResult("appLaunch", "App Launch permission is disabled in Settings, Sir.")
+                }
                 val ok = phoneControl.openInstalledApp("dialer")
                 val msg = if (ok) "Opening Dialer, Sir." else "Unable to open Dialer, Sir."
                 return BrainResult("OPEN_APP", msg, msg, actionSuccess = ok)
+            }
+            if (!perms.phoneCall) {
+                return permissionDeniedResult("phoneCall", "Phone Calling permission is disabled in Settings, Sir.")
             }
             val digitsOnly = Regex("\\b(\\+?\\d[\\d\\s-]{7,14}\\d)\\b").find(effectiveRaw)?.value
                 ?.replace(Regex("[\\s-]"), "")
@@ -297,7 +386,10 @@ class LocalIntelligenceEngine(
                 }
                 pendingFlow = PendingFlow.CallConfirm(digitsOnly, digitsOnly)
                 val msg = "Sir, kya main $digitsOnly par call kar doon?"
-                return BrainResult("call_confirm", msg, msg, requiresConfirmation = true, requiresFollowUpListening = true)
+                return BrainResult("call_confirm", msg, msg, requiresConfirmation = true, requiresFollowUpListening = perms.autoFollowUp)
+            }
+            if (!perms.contacts) {
+                return permissionDeniedResult("contacts", "Contacts permission is disabled in Settings, Sir.")
             }
             if (!callingManager.isSimReady()) {
                 return BrainResult("no_sim", "No active SIM card detected, Sir.", "No active SIM card detected, Sir.", actionSuccess = false)
@@ -306,7 +398,7 @@ class LocalIntelligenceEngine(
                 return BrainResult("perm", "Contacts permission required, Sir. Open Settings to grant Contacts access.", "Contacts permission required, Sir.", actionSuccess = false)
             }
             val cleaned = lower
-                .replace(Regex("\\b(call|karo|lagao|ko|phone|please|to)\\b"), " ")
+                .replace(Regex("\\b(call|karo|lagao|ko|phone|please|to|my)\\b"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             val matches = callingManager.searchContacts(cleaned)
@@ -316,12 +408,15 @@ class LocalIntelligenceEngine(
             val contact = matches.first()
             pendingFlow = PendingFlow.CallConfirm(contact.displayName, contact.phoneNumber)
             val msg = "Sir, kya main ${contact.displayName} ko call kar doon?"
-            return BrainResult("call_confirm", msg, msg, requiresConfirmation = true, requiresFollowUpListening = true)
+            return BrainResult("call_confirm", msg, msg, requiresConfirmation = true, requiresFollowUpListening = perms.autoFollowUp)
         }
 
-        // 11. Installed Apps & System Settings (Offline + Web Fallback for YouTube/Google)
+        // 14. Installed Apps & System Settings (Offline + Web Fallback)
         val appAliases = listOf(
+            "youtube music" to listOf("youtube music", "yt music"),
             "youtube" to listOf("youtube", "you tube", "yt"),
+            "gmail" to listOf("gmail", "email", "mail"),
+            "drive" to listOf("google drive", "drive"),
             "instagram" to listOf("instagram", "insta"),
             "facebook" to listOf("facebook", "fb"),
             "chrome" to listOf("chrome", "google chrome", "browser"),
@@ -332,7 +427,7 @@ class LocalIntelligenceEngine(
             "calculator" to listOf("calculator", "calc"),
             "contacts" to listOf("contacts"),
             "dialer" to listOf("dialer"),
-            "music" to listOf("music"),
+            "music" to listOf("music", "spotify"),
             "wifi settings" to listOf("wifi settings", "wi-fi settings", "wifi"),
             "bluetooth settings" to listOf("bluetooth settings", "bluetooth"),
             "location settings" to listOf("location settings", "gps settings"),
@@ -344,47 +439,186 @@ class LocalIntelligenceEngine(
 
         for ((canonical, aliases) in appAliases) {
             if (aliases.any { alias -> Regex("\\b${Regex.escape(alias)}\\b").containsMatchIn(lower) }) {
-                Log.d(TAG, "Command parsed -> intent=OPEN_APP target=$canonical")
+                if (!perms.appLaunch) {
+                    return permissionDeniedResult("appLaunch", "App & Website Launch permission is disabled in Settings, Sir.")
+                }
                 val ok = phoneControl.openInstalledApp(canonical)
-                val label = canonical.replaceFirstChar { it.uppercase() }
+                val label = canonical.split(" ").joinToString(" ") { w ->
+                    w.replaceFirstChar { it.uppercase() }
+                }
                 val msg = if (ok) {
                     if (isHindi) "$label khol raha hoon, Sir." else "Opening $label, Sir."
                 } else {
-                    "$label is not installed or unavailable on this device, Sir."
+                    "$label is unavailable on this device, Sir."
                 }
-                Log.d(TAG, "Action=OPEN_APP($canonical) result=$ok")
                 return BrainResult("OPEN_APP", msg, msg, actionSuccess = ok)
             }
         }
 
-        // 12. Date & Time (Offline)
-        if (lower.contains("date") || lower.contains("tarikh")) {
-            val dateStr = SimpleDateFormat("dd MMMM yyyy", Locale.ENGLISH).format(Date())
+        // 15. Offline Math & Unit Conversions
+        evaluateQuickMath(lower)?.let { answer ->
+            val msg = "The answer is $answer, Sir."
+            return BrainResult("calculator", msg, msg)
+        }
+        evaluateUnitConversion(lower)?.let { converted ->
+            val msg = "$converted, Sir."
+            return BrainResult("unit_conversion", msg, msg)
+        }
+
+        // 16. Date, Time & Greetings
+        if (Regex("\\b(date|tarikh|tareekh|today)\\b").containsMatchIn(lower) && !lower.contains("update")) {
+            val dateStr = SimpleDateFormat("EEEE, dd MMMM yyyy", Locale.ENGLISH).format(Date())
             val reply = if (isHindi) "Sir, aaj $dateStr hai." else "Today is $dateStr, Sir."
             return BrainResult("date", reply, reply)
         }
-        if (lower.contains("time") || lower.contains("samay") || lower.contains("baje")) {
+        if (Regex("\\b(time|samay|baje)\\b").containsMatchIn(lower) && !lower.contains("timer")) {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.ENGLISH).format(Date())
             val reply = if (isHindi) "Sir, abhi $timeStr ho rahe hain." else "It is $timeStr, Sir."
             return BrainResult("time", reply, reply)
         }
 
-        // 13. Weather / Online fallback check
-        if ((lower.contains("weather") || lower.contains("mausam")) && !isOnline) {
-            return BrainResult("offline", "Offline Mode active, Sir. Connect to internet for weather updates.", "Offline Mode active, Sir.", actionSuccess = false)
-        } else if (lower.contains("weather") || lower.contains("mausam")) {
-            val ok = onlineBridge.searchWeb(effectiveRaw)
-            val msg = if (ok) "Opening weather results for you, Sir." else "Unable to open browser for weather, Sir."
+        if (Regex("^(hi|hello|hey|namaste|good morning|good afternoon|good evening|siri|yadu)\\b").containsMatchIn(lower)) {
+            val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+            val greeting = when {
+                lower.contains("morning") || hour in 5..11 -> "Good morning, Sir! How can I help you?"
+                lower.contains("afternoon") || hour in 12..16 -> "Good afternoon, Sir! Ready for your command."
+                lower.contains("evening") || hour in 17..22 -> "Good evening, Sir! What would you like me to do?"
+                isHindi -> "Namaste Sir! Main ${settings.assistantName} hoon. Bataiye kya karna hai?"
+                else -> "At your service, Sir. How can I help you?"
+            }
+            return BrainResult("greeting", greeting, greeting, requiresFollowUpListening = perms.autoFollowUp)
+        }
+
+        if (Regex("(how are you|kaise ho|kya haal|what can you do)").containsMatchIn(lower)) {
+            val reply = if (lower.contains("what can you do")) {
+                "I can launch apps, search and play YouTube, call contacts, prepare WhatsApp messages, toggle flashlight and volume, set alarms or timers, check weather, calculate math, and answer offline—all without any cloud AI API, Sir."
+            } else {
+                "Main bilkul theek hoon Sir! Aap bataiye, main aapki kya madad kar sakta hoon?"
+            }
+            return BrainResult("smalltalk", reply, reply)
+        }
+
+        if (Regex("\\b(thank you|thanks|shukriya|dhanyavaad)\\b").containsMatchIn(lower)) {
+            val reply = if (isHindi) "Aapka swagat hai, Sir!" else "You're welcome, Sir."
+            return BrainResult("thanks", reply, reply)
+        }
+
+        if (Regex("\\b(joke|funny|chutkula)\\b").containsMatchIn(lower)) {
+            val joke = if (isHindi) {
+                "Sir, ek coffee aur ek offline AI mein kya common hai? Dono bina internet ke bhi dimaag tezz chalate hain!"
+            } else {
+                "Why do programmers prefer dark mode? Because light attracts bugs, Sir."
+            }
+            return BrainResult("joke", joke, joke)
+        }
+
+        // 17. Live Public Weather (Free Open-Meteo API, Zero AI Key)
+        if (lower.contains("weather") || lower.contains("mausam") || lower.contains("temperature")) {
+            if (!perms.onlineAccess) {
+                return permissionDeniedResult("onlineAccess", "Online Search & Weather permission is disabled in Settings, Sir.")
+            }
+            if (!isOnline) {
+                return BrainResult("offline", "Offline Mode active, Sir. Connect to internet for weather updates.", "Offline Mode active, Sir.", actionSuccess = false)
+            }
+            val cityMatch = Regex("(?:in|of|at|ka|ki|for)\\s+([a-zA-Z\\s]{2,24})", RegexOption.IGNORE_CASE).find(effectiveRaw)
+            val city = cityMatch?.groupValues?.get(1)?.trim() ?: "Nawada"
+            val report = onlineBridge.fetchWeather(city)
+            if (report != null) {
+                val msg = if (isHindi) {
+                    "Sir, ${report.city} mein abhi temperature ${report.temperatureC}°C aur humidity ${report.humidity}% hai."
+                } else {
+                    "Currently in ${report.city}, it is ${report.temperatureC} degrees Celsius with ${report.humidity}% humidity, Sir."
+                }
+                return BrainResult("weather", msg, msg)
+            }
+            val ok = onlineBridge.searchWeb("weather in $city")
+            val msg = if (ok) "Opening weather results for $city, Sir." else "Unable to check weather right now, Sir."
             return BrainResult("weather", msg, msg, actionSuccess = ok)
         }
 
         val fallback = if (isHindi) {
-            "Sir, '${effectiveRaw}' samajh nahi aaya. Try karein: 'YouTube kholo', 'Torch on karo', 'Volume badhao', ya 'Battery batao'."
+            "Sir, '${effectiveRaw}' samajh nahi aaya. Try karein: 'Open YouTube and search Arijit Singh song', 'Torch on', ya 'Battery batao'."
         } else {
-            "I didn't recognize '$effectiveRaw', Sir. Try 'Open YouTube', 'Torch on', 'Volume up', or 'Battery percentage'."
+            "I didn't quite catch '$effectiveRaw', Sir. Try 'Open YouTube and search Arijit Singh song', 'Set a 5 minute timer', or 'What's the weather?'"
         }
         Log.w(TAG, "Unmatched command='$effectiveRaw'")
         return BrainResult("unrecognized", fallback, fallback, actionSuccess = false)
+    }
+
+    private fun permissionDeniedResult(permissionKey: String, message: String): BrainResult =
+        BrainResult(
+            intent = "permission_required",
+            displayText = message,
+            speechText = message,
+            actionSuccess = false,
+            missingPermission = permissionKey
+        )
+
+    private fun parseAlarmTime(lower: String): Pair<Int, Int> {
+        val m = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?").find(lower)
+        if (m == null) return 7 to 0
+        var hour = m.groupValues[1].toIntOrNull() ?: 7
+        val minute = m.groupValues[2].toIntOrNull() ?: 0
+        val mer = m.groupValues[3].lowercase()
+        if (mer == "pm" && hour in 1..11) hour += 12
+        if (mer == "am" && hour == 12) hour = 0
+        return hour.coerceIn(0, 23) to minute.coerceIn(0, 59)
+    }
+
+    private fun saveLocalNote(text: String) {
+        val existing = readLocalNotes().toMutableList()
+        existing.add(text)
+        val trimmed = existing.takeLast(15).joinToString("\n")
+        localNotesPrefs.edit().putString("notes_list", trimmed).apply()
+    }
+
+    private fun readLocalNotes(): List<String> {
+        val raw = localNotesPrefs.getString("notes_list", "") ?: ""
+        return raw.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    private fun evaluateQuickMath(lower: String): String? {
+        val pct = Regex("(\\d+(?:\\.\\d+)?)\\s*%\\s*of\\s*(\\d+(?:\\.\\d+)?)").find(lower)
+        if (pct != null) {
+            val a = pct.groupValues[1].toDoubleOrNull() ?: return null
+            val b = pct.groupValues[2].toDoubleOrNull() ?: return null
+            val v = (a / 100.0) * b
+            return if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.ENGLISH, "%.2f", v)
+        }
+        val bin = Regex("(\\d+(?:\\.\\d+)?)\\s*([+\\-*/x×])\\s*(\\d+(?:\\.\\d+)?)").find(lower) ?: return null
+        val a = bin.groupValues[1].toDoubleOrNull() ?: return null
+        val op = bin.groupValues[2]
+        val b = bin.groupValues[3].toDoubleOrNull() ?: return null
+        val res = when (op) {
+            "+" -> a + b
+            "-" -> a - b
+            "*", "x", "×" -> a * b
+            "/" -> if (b == 0.0) return null else a / b
+            else -> return null
+        }
+        return if (res % 1.0 == 0.0) res.toLong().toString() else String.format(Locale.ENGLISH, "%.2f", res)
+    }
+
+    private fun evaluateUnitConversion(lower: String): String? {
+        val kmToMi = Regex("(\\d+(?:\\.\\d+)?)\\s*(?:km|kilometers?)\\s*(?:to|in)\\s*(?:miles?|mi)").find(lower)
+        if (kmToMi != null) {
+            val km = kmToMi.groupValues[1].toDoubleOrNull() ?: return null
+            val mi = (km * 0.621371 * 100.0).roundToInt() / 100.0
+            return "$km km equals $mi miles"
+        }
+        val miToKm = Regex("(\\d+(?:\\.\\d+)?)\\s*(?:miles?|mi)\\s*(?:to|in)\\s*(?:km|kilometers?)").find(lower)
+        if (miToKm != null) {
+            val mi = miToKm.groupValues[1].toDoubleOrNull() ?: return null
+            val km = (mi * 1.60934 * 100.0).roundToInt() / 100.0
+            return "$mi miles equals $km km"
+        }
+        val cToF = Regex("(\\d+(?:\\.\\d+)?)\\s*(?:c|celsius)\\s*(?:to|in)\\s*(?:f|fahrenheit)").find(lower)
+        if (cToF != null) {
+            val c = cToF.groupValues[1].toDoubleOrNull() ?: return null
+            val f = ((c * 9.0 / 5.0 + 32.0) * 10.0).roundToInt() / 10.0
+            return "$c°C equals $f°F"
+        }
+        return null
     }
 
     private data class WakeStripResult(val wakeOnly: Boolean, val command: String)
@@ -403,5 +637,33 @@ class LocalIntelligenceEngine(
 
     companion object {
         private const val TAG = "YaduBrain"
+
+        fun cleanSpeechArtifacts(raw: String): String {
+            var text = raw.trim().replace(Regex("\\s+"), " ")
+            if (text.isEmpty()) return ""
+            text = text.replace(Regex("(?i)\\b([a-z]{3,12})open\\s+\\1([a-z]*)"), "$1$2")
+            return text.replace(Regex("\\s+"), " ").trim()
+        }
+
+        fun extractYouTubeSearchQuery(raw: String): String {
+            var cleaned = raw
+                .replace(Regex("(?i)\\b(and|then|than)\\s+play\\s+(?:any\\s+)?(?:one|first|a|the)?\\s*(?:video|song|songs|music)?\\b"), " ")
+                .replace(Regex("(?i)^(?:please\\s+)?(?:open|launch|start|kholo)\\s+(?:my\\s+)?(?:youtube|you\\s*tube|yt)\\s*(?:and|&|then|than)?\\s*"), " ")
+                .replace(Regex("(?i)\\b(youtube|you\\s*tube|yt|search|karo|dhundo|dikhao|bajao|sunao|chalao|kholo|open|on|in|par|pe|for|and|then|than|please)\\b"), " ")
+                .replace(Regex("(?i)^\\s*play\\s+"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleaned.isBlank()) cleaned = "trending music"
+            return cleaned
+        }
+
+        fun extractGoogleSearchQuery(raw: String): String {
+            val cleaned = raw
+                .replace(Regex("(?i)^(?:please\\s+)?(?:open|launch|kholo)\\s+(?:google\\s+)?(?:chrome|google|browser)\\s*(?:and|&|then|than|mein|par)?\\s*"), " ")
+                .replace(Regex("(?i)\\b(google|chrome|browser|search|karo|find|look\\s+up|on|in|par|pe|mein|for|and)\\b"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            return cleaned.ifBlank { raw.trim() }
+        }
     }
 }

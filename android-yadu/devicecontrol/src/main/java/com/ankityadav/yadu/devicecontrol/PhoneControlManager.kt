@@ -186,6 +186,9 @@ class PhoneControlManager(private val context: Context) {
 
         val multiPackageMap: Map<String, List<String>> = mapOf(
             "whatsapp" to listOf("com.whatsapp", "com.whatsapp.w4b"),
+            "youtube music" to listOf("com.google.android.apps.youtube.music"),
+            "gmail" to listOf("com.google.android.gm"),
+            "drive" to listOf("com.google.android.apps.docs"),
             "instagram" to listOf("com.instagram.android"),
             "facebook" to listOf("com.facebook.katana", "com.facebook.lite"),
             "chrome" to listOf("com.android.chrome", "com.chrome.beta"),
@@ -216,6 +219,22 @@ class PhoneControlManager(private val context: Context) {
         }
 
         return when (key) {
+            "youtube music" ->
+                openWebUrl("https://music.youtube.com")
+
+            "gmail" ->
+                launchIntent(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_EMAIL)) ||
+                    openWebUrl("https://mail.google.com")
+
+            "drive" ->
+                openWebUrl("https://drive.google.com")
+
+            "instagram" ->
+                openWebUrl("https://www.instagram.com")
+
+            "facebook" ->
+                openWebUrl("https://www.facebook.com")
+
             "google" ->
                 launchIntent(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)) ||
                     openWebUrl("https://www.google.com")
@@ -236,7 +255,8 @@ class PhoneControlManager(private val context: Context) {
                     openWebUrl("https://www.google.com")
 
             "maps" ->
-                launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0")))
+                launchIntent(Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))) ||
+                    openWebUrl("https://maps.google.com")
 
             "contacts" ->
                 launchIntent(Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI))
@@ -245,7 +265,8 @@ class PhoneControlManager(private val context: Context) {
                 launchIntent(Intent(Intent.ACTION_DIAL, Uri.parse("tel:")))
 
             "music" ->
-                launchIntent(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC))
+                launchIntent(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_MUSIC)) ||
+                    openWebUrl("https://music.youtube.com")
 
             "wifi settings" ->
                 launchIntent(Intent(Settings.ACTION_WIFI_SETTINGS))
@@ -278,6 +299,9 @@ class PhoneControlManager(private val context: Context) {
     private fun normalizeAppKey(raw: String): String {
         return when (val clean = raw.trim().lowercase()) {
             "yt", "you tube" -> "youtube"
+            "yt music", "youtube music" -> "youtube music"
+            "email", "mail" -> "gmail"
+            "google drive" -> "drive"
             "wa", "whatsup", "whats app" -> "whatsapp"
             "insta", "ig" -> "instagram"
             "fb" -> "facebook"
@@ -323,6 +347,28 @@ class PhoneControlManager(private val context: Context) {
             true
         } catch (e: Exception) {
             Log.e(TAG, "startTimer(${seconds}s) failed: ${e.message}", e)
+            false
+        }
+    }
+
+    fun setAlarm(
+        hour24: Int,
+        minute: Int,
+        message: String = "YADU Alarm"
+    ): Boolean {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, hour24.coerceIn(0, 23))
+            putExtra(AlarmClock.EXTRA_MINUTES, minute.coerceIn(0, 59))
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
+            putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return try {
+            context.startActivity(intent)
+            Log.d(TAG, "setAlarm($hour24:$minute, '$message') succeeded")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "setAlarm($hour24:$minute) failed: ${e.message}", e)
             false
         }
     }

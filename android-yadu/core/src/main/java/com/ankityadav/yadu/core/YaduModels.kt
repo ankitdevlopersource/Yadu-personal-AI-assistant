@@ -14,6 +14,7 @@ enum class AssistantMode {
 }
 
 enum class YaduThemeId {
+    SIRI_PRISM,
     CLASSIC_JARVIS_BLUE,
     NEON_CYAN,
     PURPLE_AI,
@@ -31,6 +32,17 @@ object DeveloperIdentity {
         "I was developed by Ankit Yadav, a smart and talented developer from Nawada district, Bihar, India."
 }
 
+data class YaduPermissions(
+    val microphone: Boolean = true,
+    val autoFollowUp: Boolean = true,
+    val appLaunch: Boolean = true,
+    val onlineAccess: Boolean = true,
+    val contacts: Boolean = true,
+    val phoneCall: Boolean = true,
+    val whatsapp: Boolean = true,
+    val notifications: Boolean = true
+)
+
 data class YaduSettings(
     val assistantName: String = "YADU",
     val wakeWord: String = "Yadu",
@@ -39,11 +51,12 @@ data class YaduSettings(
     val speechRate: Float = 1.0f,
     val speechPitch: Float = 1.0f,
     val languageCode: String = "auto",
-    val themeId: YaduThemeId = YaduThemeId.CLASSIC_JARVIS_BLUE,
+    val themeId: YaduThemeId = YaduThemeId.SIRI_PRISM,
     val backgroundListening: Boolean = false,
     val activationSoundEnabled: Boolean = true,
     val memoryEnabled: Boolean = true,
-    val selectedModelId: String = "yadu-rule-core"
+    val selectedModelId: String = "yadu-rule-core",
+    val permissions: YaduPermissions = YaduPermissions()
 )
 
 data class BrainResult(
@@ -53,7 +66,8 @@ data class BrainResult(
     val requiresConfirmation: Boolean = false,
     val pendingActionPayload: String? = null,
     val requiresFollowUpListening: Boolean = false,
-    val actionSuccess: Boolean = true
+    val actionSuccess: Boolean = true,
+    val missingPermission: String? = null
 )
 
 object WakeWordBus {

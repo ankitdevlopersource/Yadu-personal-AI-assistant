@@ -13,6 +13,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ankityadav.yadu.core.AssistantMode
 import com.ankityadav.yadu.core.WakeWordBus
+import com.ankityadav.yadu.core.YaduPermissions
 import com.ankityadav.yadu.core.YaduThemeId
 import com.ankityadav.yadu.customization.SettingsRepository
 import com.ankityadav.yadu.intelligence.LocalIntelligenceEngine
@@ -20,7 +21,6 @@ import com.ankityadav.yadu.online.OnlineAssistantBridge
 import com.ankityadav.yadu.speech.YaduTextToSpeech
 import com.ankityadav.yadu.speech.YaduVoiceRecognizer
 import com.ankityadav.yadu.ui.YaduUiState
-import com.ankityadav.yadu.voice.YaduForegroundService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,6 +35,7 @@ import kotlinx.coroutines.withContext
 sealed interface YaduUiEvent {
     data object RequestPermissions : YaduUiEvent
     data class ToggleForegroundService(val enable: Boolean) : YaduUiEvent
+    data class LaunchSystemSpeechDialog(val intent: Intent) : YaduUiEvent
 }
 
 class YaduViewModel(application: Application) : AndroidViewModel(application) {
@@ -74,9 +75,11 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 it.copy(mode = nextMode, isOnline = online)
             }
-            if (pendingFollowUpListening) {
+            if (pendingFollowUpListening && settingsRepo.currentSettings().permissions.autoFollowUp) {
                 pendingFollowUpListening = false
                 startVoiceListeningInternal()
+            } else {
+                pendingFollowUpListening = false
             }
         }
     }
@@ -90,6 +93,7 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                     mode = AssistantMode.LISTENING,
                     partialText = "",
                     hasError = false,
+                    blockedPermission = null,
                     statusDetail = "Listening · Speak now"
                 )
             }
@@ -124,11 +128,23 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     mode = if (online) AssistantMode.SLEEPING else AssistantMode.OFFLINE,
                     hasError = true,
+                    blockedPermission = "microphone",
                     responseText = "Microphone permission is required to listen, Sir.",
                     statusDetail = "Grant Microphone permission to enable voice commands."
                 )
             }
             _events.tryEmit(YaduUiEvent.RequestPermissions)
+        },
+        onSystemDialogFallback = { speechIntent ->
+            Log.w(TAG, "Falling back to system voice prompt dialog")
+            _uiState.update {
+                it.copy(
+                    mode = AssistantMode.LISTENING,
+                    hasError = false,
+                    statusDetail = "Listening via system voice sheet..."
+                )
+            }
+            _events.tryEmit(YaduUiEvent.LaunchSystemSpeechDialog(speechIntent))
         }
     )
 
@@ -226,17 +242,33 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update {
                 it.copy(
                     hasError = true,
-                    responseText = "Microphone permission denied. You can type commands below or enable Microphone in Settings.",
-                    statusDetail = "Microphone permission denied"
+                    blockedPermission = "microphone",
+                    responseText = "Microphone permission is required to speak with YADU.",
+                    statusDetail = "Grant Microphone in Settings to continue"
+                )
+            }
+        }
+    }
+
+    fun onSystemSpeechDialogResult(recognized: String?) {
+        val cleaned = YaduVoiceRecognizer.sanitizeRecognizedSpeech(recognized.orEmpty())
+        val online = onlineBridge.isNetworkAvailable()
+        if (cleaned.isNotEmpty()) {
+            _uiState.update { it.copy(recognizedText = cleaned, partialText = "", hasError = false) }
+            submitCommand(cleaned)
+        } else {
+            _uiState.update {
+                it.copy(
+                    mode = if (online) AssistantMode.SLEEPING else AssistantMode.OFFLINE,
+                    statusDetail = "Tap the orb to speak"
                 )
             }
         }
     }
 
     fun onCoreOrMicClicked() {
-        Log.d(TAG, "Mic/Core button clicked (mode=${_uiState.value.mode}, sessionActive=${voiceRecognizer.isSessionActive()})")
+        Log.d(TAG, "Mic/Core clicked (mode=${_uiState.value.mode}, sessionActive=${voiceRecognizer.isSessionActive()})")
         if (_uiState.value.mode == AssistantMode.LISTENING || voiceRecognizer.isSessionActive()) {
-            Log.d(TAG, "Stopping active listening session")
             voiceRecognizer.stopListening()
             val online = onlineBridge.isNetworkAvailable()
             _uiState.update {
@@ -252,14 +284,28 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun startVoiceListeningInternal() {
-        if (voiceRecognizer.isSessionActive()) {
-            Log.d(TAG, "startVoiceListeningInternal skipped: session already active")
+        val currentSettings = settingsRepo.currentSettings()
+        val online = onlineBridge.isNetworkAvailable()
+
+        if (!currentSettings.permissions.microphone) {
+            _uiState.update {
+                it.copy(
+                    mode = if (online) AssistantMode.SLEEPING else AssistantMode.OFFLINE,
+                    hasError = true,
+                    blockedPermission = "microphone",
+                    responseText = "Microphone Voice Input is turned off in Settings, Sir.",
+                    statusDetail = "Customize Permissions in Settings"
+                )
+            }
             return
         }
+
+        if (voiceRecognizer.isSessionActive()) {
+            return
+        }
+
         tts.stop()
         pendingFollowUpListening = false
-        val state = _uiState.value
-        val online = onlineBridge.isNetworkAvailable()
 
         if (!voiceRecognizer.hasAudioPermission()) {
             pendingStartMicAfterPermission = true
@@ -267,6 +313,7 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     mode = if (online) AssistantMode.SLEEPING else AssistantMode.OFFLINE,
                     hasError = true,
+                    blockedPermission = "microphone",
                     responseText = "Please allow Microphone permission so I can listen, Sir.",
                     statusDetail = "Requesting Microphone permission..."
                 )
@@ -280,13 +327,14 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 mode = AssistantMode.LISTENING,
                 isOnline = online,
                 hasError = false,
+                blockedPermission = null,
                 statusDetail = "Starting microphone..."
             )
         }
         voiceRecognizer.startListening(
-            languageCode = state.settings.languageCode,
+            languageCode = currentSettings.languageCode,
             isOnline = online,
-            playChime = state.settings.activationSoundEnabled
+            playChime = currentSettings.activationSoundEnabled
         )
     }
 
@@ -294,7 +342,7 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
         val cleaned = rawText.trim()
         if (cleaned.isEmpty()) return
 
-        Log.d(TAG, "Pipeline start -> recognized/typed input='$cleaned'")
+        Log.d(TAG, "Pipeline start -> input='$cleaned'")
         val currentSettings = settingsRepo.currentSettings()
         val online = onlineBridge.isNetworkAvailable()
 
@@ -305,7 +353,8 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 recognizedText = cleaned,
                 partialText = "",
                 hasError = false,
-                statusDetail = "Processing command..."
+                blockedPermission = null,
+                statusDetail = "Processing..."
             )
         }
 
@@ -323,16 +372,17 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 "Pipeline result -> intent=${result.intent}, success=${result.actionSuccess}, display='${result.displayText}'"
             )
 
-            pendingFollowUpListening = result.requiresFollowUpListening
+            pendingFollowUpListening = result.requiresFollowUpListening && currentSettings.permissions.autoFollowUp
 
             _uiState.update {
                 it.copy(
-                    mode = if (online) AssistantMode.SLEEPING else AssistantMode.OFFLINE,
+                    mode = AssistantMode.SPEAKING,
                     isOnline = online,
                     responseText = result.displayText,
                     hasError = !result.actionSuccess,
+                    blockedPermission = result.missingPermission,
                     requiresConfirmation = result.requiresConfirmation,
-                    statusDetail = if (result.actionSuccess) "Executed: ${result.intent}" else "Failed: ${result.intent}"
+                    statusDetail = if (result.actionSuccess) "" else "Action blocked or unavailable"
                 )
             }
 
@@ -342,6 +392,14 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun requestPermissionsExplicitly() {
         _events.tryEmit(YaduUiEvent.RequestPermissions)
+    }
+
+    fun updatePermissions(permissions: YaduPermissions) {
+        settingsRepo.updatePermissions(permissions)
+        _uiState.update { state ->
+            val cleared = if (state.blockedPermission != null) null else state.blockedPermission
+            state.copy(blockedPermission = cleared)
+        }
     }
 
     fun toggleBackgroundListening(enable: Boolean) {
@@ -357,6 +415,10 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleActivationSound(enable: Boolean) {
         settingsRepo.setActivationSound(enable)
+    }
+
+    fun updateSpeechRate(rate: Float) {
+        settingsRepo.setSpeechRate(rate)
     }
 
     fun updateLanguage(languageCode: String) {

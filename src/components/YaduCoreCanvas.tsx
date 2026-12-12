@@ -8,6 +8,7 @@ interface YaduCoreCanvasProps {
   assistantName: string;
   animationSpeed: number;
   audioLevel: number;
+  paused?: boolean;
   onCoreClick: () => void;
 }
 
@@ -28,6 +29,7 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
   assistantName,
   animationSpeed,
   audioLevel,
+  paused = false,
   onCoreClick,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -38,6 +40,7 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
     assistantName,
     animationSpeed,
     audioLevel,
+    paused,
   });
 
   useEffect(() => {
@@ -48,8 +51,9 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
       assistantName,
       animationSpeed,
       audioLevel,
+      paused,
     };
-  }, [coreState, isOnline, palette, assistantName, animationSpeed, audioLevel]);
+  }, [coreState, isOnline, palette, assistantName, animationSpeed, audioLevel, paused]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -59,18 +63,32 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
 
     let rafId = 0;
     let phase = 0;
+    let lastTick = 0;
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const renderFrame = () => {
+    const renderFrame = (ts = 0) => {
       const {
         coreState: mode,
         isOnline: online,
         palette: pal,
         animationSpeed: spd,
         audioLevel: level,
+        paused: isPaused,
       } = stateRef.current;
+
+      if (isPaused) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
+
+      const targetInterval = mode === 'sleeping' || mode === 'offline' ? 32 : 16;
+      if (lastTick && ts - lastTick < targetInterval) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
+      lastTick = ts;
 
       const effectiveMode: AssistantCoreState =
         mode === 'sleeping' && !online ? 'offline' : mode;

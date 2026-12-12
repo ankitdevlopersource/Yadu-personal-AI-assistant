@@ -173,4 +173,42 @@ test('customizable permissions in Settings strictly block disabled capabilities'
   );
   assert.equal(noPhoneCall.intent, 'permission_required');
   assert.equal(noPhoneCall.missingPermission, 'phoneCall');
+
+  const noAlerts = processYaduCommand(
+    'Set timer for 5 minutes',
+    createBaseContext({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        permissions: { ...DEFAULT_SETTINGS.permissions, notifications: false },
+      },
+    }),
+  );
+  assert.equal(noAlerts.intent, 'permission_required');
+  assert.equal(noAlerts.missingPermission, 'notifications');
 });
+
+test('compound and stuttered YouTube and Chrome search commands extract clean queries', () => {
+  const yt = processYaduCommand(
+    'Open youtuopen youtube and search Arjit Singh song than play any one song',
+    createBaseContext({ isOnline: true }),
+  );
+  assert.equal(yt.intent, 'online_youtube');
+  assert.equal(yt.replyText, 'Searching YouTube for "Arjit Singh song", Sir.');
+  const ytEffect = yt.sideEffects.find((e) => e.type === 'online_action');
+  assert.ok(ytEffect && ytEffect.type === 'online_action');
+  assert.equal(ytEffect.request.query, 'Arjit Singh song');
+  assert.equal(ytEffect.request.url, 'https://www.youtube.com/results?search_query=Arjit%20Singh%20song');
+
+  const chromeSearch = processYaduCommand(
+    'Open Chrome and search ISRO Chandrayaan updates',
+    createBaseContext({ isOnline: true }),
+  );
+  assert.equal(chromeSearch.intent, 'online_google');
+  const gEffect = chromeSearch.sideEffects.find((e) => e.type === 'online_action');
+  assert.ok(gEffect && gEffect.type === 'online_action');
+  assert.equal(gEffect.request.query, 'ISRO Chandrayaan updates');
+
+  const caps = processYaduCommand('What can you do?', createBaseContext());
+  assert.equal(caps.intent, 'capabilities');
+});
+
