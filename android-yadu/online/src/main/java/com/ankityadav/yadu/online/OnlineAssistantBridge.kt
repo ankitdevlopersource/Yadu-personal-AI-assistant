@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.util.Log
 
 /**
  * Optional online utilities (Google web search, YouTube search, Maps navigation).
@@ -26,30 +27,42 @@ class OnlineAssistantBridge(private val context: Context) {
         }
     }
 
-    fun searchWeb(query: String) {
+    fun searchWeb(query: String): Boolean {
         val url = "https://www.google.com/search?q=${Uri.encode(query)}"
-        openUrl(url)
+        return openUrl(url)
     }
 
-    fun searchYouTube(query: String) {
+    fun searchYouTube(query: String): Boolean {
         val url = "https://www.youtube.com/results?search_query=${Uri.encode(query)}"
-        openUrl(url)
+        return openUrl(url)
     }
 
-    fun openMaps(destination: String) {
+    fun openMaps(destination: String): Boolean {
         val uri = Uri.parse("geo:0,0?q=${Uri.encode(destination)}")
         val intent = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
+        return try {
             context.startActivity(intent)
-        } catch (_: Exception) {
+            Log.d(TAG, "openMaps('$destination') succeeded")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "openMaps('$destination') failed: ${e.message}", e)
+            false
         }
     }
 
-    private fun openUrl(url: String) {
+    private fun openUrl(url: String): Boolean {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
+        return try {
             context.startActivity(intent)
-        } catch (_: Exception) {
+            Log.d(TAG, "openUrl succeeded")
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "openUrl failed: ${e.message}", e)
+            false
         }
+    }
+
+    companion object {
+        private const val TAG = "YaduOnlineBridge"
     }
 }

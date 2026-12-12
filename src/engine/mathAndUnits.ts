@@ -1,330 +1,186 @@
-// Safe offline recursive-descent arithmetic evaluator & unit converter (zero eval)
-
-interface Token {
-  type: 'num' | 'op' | 'lparen' | 'rparen' | 'fn';
-  value: string;
-}
-
-function tokenizeMath(expr: string): Token[] {
-  const tokens: Token[] = [];
-  let i = 0;
-  const s = expr.replace(/\s+/g, '').replace(/×/g, '*').replace(/÷/g, '/');
-
-  while (i < s.length) {
-    const ch = s[i];
-    if (/[0-9.]/.test(ch)) {
-      let num = '';
-      while (i < s.length && /[0-9.]/.test(s[i])) {
-        num += s[i];
-        i++;
-      }
-      if ((num.match(/\./g) || []).length > 1) {
-        throw new Error('Invalid number');
-      }
-      tokens.push({ type: 'num', value: num });
-      continue;
-    }
-    if (ch === '(') {
-      tokens.push({ type: 'lparen', value: ch });
-      i++;
-      continue;
-    }
-    if (ch === ')') {
-      tokens.push({ type: 'rparen', value: ch });
-      i++;
-      continue;
-    }
-    if ('+-*/%^'.includes(ch)) {
-      tokens.push({ type: 'op', value: ch });
-      i++;
-      continue;
-    }
-    if (s.slice(i, i + 4).toLowerCase() === 'sqrt') {
-      tokens.push({ type: 'fn', value: 'sqrt' });
-      i += 4;
-      continue;
-    }
-    throw new Error(`Unsupported character: ${ch}`);
-  }
-  return tokens;
-}
+// Safe offline arithmetic evaluator (recursive descent, zero eval/Function)
+// and deterministic unit converter.
 
 export function evaluateMathExpression(raw: string): number | null {
-  try {
-    const normalized = raw
-      .toLowerCase()
-      .replace(/plus/g, '+')
-      .replace(/minus/g, '-')
-      .replace(/times|multiplied by|into|guna/g, '*')
-      .replace(/divided by|divide by|bhag/g, '/')
-      .replace(/mod|modulo/g, '%')
-      .replace(/[^0-9+\-*/%^().sqrt\s]/g, ' ')
-      .trim();
+  const cleaned = raw
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/\^/g, '**')
+    .replace(/[^\d+\-*/().%\s]/g, '')
+    .trim();
+  if (!cleaned) return null;
 
-    if (!normalized || !/[0-9]/.test(normalized)) return null;
-    const tokens = tokenizeMath(normalized);
-    if (tokens.length === 0) return null;
+  let pos = 0;
 
-    let pos = 0;
-    const peek = (): Token | undefined => tokens[pos];
-    const consume = (): Token => tokens[pos++];
-
-    function parseExpression(): number {
-      let left = parseTerm();
-      while (peek()?.type === 'op' && (peek()?.value === '+' || peek()?.value === '-')) {
-        const op = consume().value;
-        const right = parseTerm();
-        left = op === '+' ? left + right : left - right;
-      }
-      return left;
-    }
-
-    function parseTerm(): number {
-      let left = parsePower();
-      while (
-        peek()?.type === 'op' &&
-        (peek()?.value === '*' || peek()?.value === '/' || peek()?.value === '%')
-      ) {
-        const op = consume().value;
-        const right = parsePower();
-        if (op === '*') left *= right;
-        else if (op === '/') {
-          if (right === 0) throw new Error('Division by zero');
-          left /= right;
-        } else {
-          if (right === 0) throw new Error('Modulo by zero');
-          left %= right;
-        }
-      }
-      return left;
-    }
-
-    function parsePower(): number {
-      const base = parseUnary();
-      if (peek()?.type === 'op' && peek()?.value === '^') {
-        consume();
-        const exp = parsePower();
-        return Math.pow(base, exp);
-      }
-      return base;
-    }
-
-    function parseUnary(): number {
-      if (peek()?.type === 'op' && (peek()?.value === '+' || peek()?.value === '-')) {
-        const op = consume().value;
-        const val = parseUnary();
-        return op === '-' ? -val : val;
-      }
-      if (peek()?.type === 'fn' && peek()?.value === 'sqrt') {
-        consume();
-        const val = parsePrimary();
-        if (val < 0) throw new Error('Negative sqrt');
-        return Math.sqrt(val);
-      }
-      return parsePrimary();
-    }
-
-    function parsePrimary(): number {
-      const tok = peek();
-      if (!tok) throw new Error('Unexpected end');
-      if (tok.type === 'num') {
-        consume();
-        return parseFloat(tok.value);
-      }
-      if (tok.type === 'lparen') {
-        consume();
-        const inner = parseExpression();
-        if (peek()?.type !== 'rparen') throw new Error('Missing )');
-        consume();
-        return inner;
-      }
-      throw new Error('Unexpected token');
-    }
-
-    const result = parseExpression();
-    if (pos !== tokens.length || !Number.isFinite(result)) return null;
-    return Math.round(result * 1000000) / 1000000;
-  } catch {
-    return null;
+  function skipWs() {
+    while (pos < cleaned.length && /\s/.test(cleaned[pos])) pos++;
   }
+
+  function parseExpression(): number | null {
+    let left = parseTerm();
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      const ch = cleaned[pos];
+      if (ch === '+' || ch === '-') {
+        pos++;
+        const right = parseTerm();
+        if (right === null) return null;
+        left = ch === '+' ? left + right : left - right;
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  function parseTerm(): number | null {
+    let left = parseFactor();
+    if (left === null) return null;
+    while (true) {
+      skipWs();
+      if (cleaned.slice(pos, pos + 2) === '**') {
+        pos += 2;
+        const right = parseFactor();
+        if (right === null) return null;
+        left = Math.pow(left, right);
+        continue;
+      }
+      const ch = cleaned[pos];
+      if (ch === '*' || ch === '/' || ch === '%') {
+        pos++;
+        const right = parseFactor();
+        if (right === null) return null;
+        if ((ch === '/' || ch === '%') && right === 0) return null;
+        left = ch === '*' ? left * right : ch === '/' ? left / right : left % right;
+      } else {
+        break;
+      }
+    }
+    return left;
+  }
+
+  function parseFactor(): number | null {
+    skipWs();
+    if (cleaned[pos] === '+' || cleaned[pos] === '-') {
+      const sign = cleaned[pos] === '-' ? -1 : 1;
+      pos++;
+      const inner = parseFactor();
+      return inner === null ? null : sign * inner;
+    }
+    if (cleaned[pos] === '(') {
+      pos++;
+      const inner = parseExpression();
+      skipWs();
+      if (cleaned[pos] !== ')') return null;
+      pos++;
+      return inner;
+    }
+    const start = pos;
+    let sawDot = false;
+    while (pos < cleaned.length) {
+      const c = cleaned[pos];
+      if (c >= '0' && c <= '9') {
+        pos++;
+      } else if (c === '.' && !sawDot) {
+        sawDot = true;
+        pos++;
+      } else {
+        break;
+      }
+    }
+    if (pos === start) return null;
+    const num = Number(cleaned.slice(start, pos));
+    return Number.isFinite(num) ? num : null;
+  }
+
+  const res = parseExpression();
+  skipWs();
+  if (res === null || pos !== cleaned.length || !Number.isFinite(res)) return null;
+  return Math.round(res * 1e6) / 1e6;
 }
 
 export interface UnitConversionResult {
   value: number;
   fromUnit: string;
   toUnit: string;
-  result: number;
   formatted: string;
 }
 
-const UNIT_ALIASES: Record<string, string> = {
-  km: 'km',
-  kilometer: 'km',
-  kilometers: 'km',
-  kilometre: 'km',
-  kilometres: 'km',
-  m: 'm',
-  meter: 'm',
-  meters: 'm',
-  metre: 'm',
-  metres: 'm',
-  cm: 'cm',
-  centimeter: 'cm',
-  centimeters: 'cm',
-  mm: 'mm',
-  millimeter: 'mm',
-  millimeters: 'mm',
-  mi: 'mi',
-  mile: 'mi',
-  miles: 'mi',
-  ft: 'ft',
-  foot: 'ft',
-  feet: 'ft',
-  in: 'in',
-  inch: 'in',
-  inches: 'in',
-  yd: 'yd',
-  yard: 'yd',
-  yards: 'yd',
-  kg: 'kg',
-  kilogram: 'kg',
-  kilograms: 'kg',
-  g: 'g',
-  gram: 'g',
-  grams: 'g',
-  mg: 'mg',
-  lb: 'lb',
-  lbs: 'lb',
-  pound: 'lb',
-  pounds: 'lb',
-  oz: 'oz',
-  ounce: 'oz',
-  ounces: 'oz',
-  c: 'c',
-  celsius: 'c',
-  centigrade: 'c',
-  f: 'f',
-  fahrenheit: 'f',
-  k: 'k',
-  kelvin: 'k',
-  mb: 'mb',
-  gb: 'gb',
-  tb: 'tb',
-  kb: 'kb',
-  b: 'b',
-  byte: 'b',
-  bytes: 'b',
-  sec: 's',
-  secs: 's',
-  second: 's',
-  seconds: 's',
-  s: 's',
-  min: 'min',
-  mins: 'min',
-  minute: 'min',
-  minutes: 'min',
-  hr: 'hr',
-  hrs: 'hr',
-  hour: 'hr',
-  hours: 'hr',
-  day: 'day',
-  days: 'day',
-  kmh: 'kmh',
-  kph: 'kmh',
-  mph: 'mph',
-  ms: 'ms',
+const LENGTH_TO_METERS: Record<string, { factor: number; code: string }> = {
+  km: { factor: 1000, code: 'km' },
+  kilometer: { factor: 1000, code: 'km' },
+  kilometers: { factor: 1000, code: 'km' },
+  m: { factor: 1, code: 'm' },
+  meter: { factor: 1, code: 'm' },
+  meters: { factor: 1, code: 'm' },
+  cm: { factor: 0.01, code: 'cm' },
+  mile: { factor: 1609.344, code: 'mi' },
+  miles: { factor: 1609.344, code: 'mi' },
+  mi: { factor: 1609.344, code: 'mi' },
+  ft: { factor: 0.3048, code: 'ft' },
+  foot: { factor: 0.3048, code: 'ft' },
+  feet: { factor: 0.3048, code: 'ft' },
+  inch: { factor: 0.0254, code: 'in' },
+  inches: { factor: 0.0254, code: 'in' },
 };
 
-const LINEAR_CATEGORIES: Record<string, Record<string, number>> = {
-  length: {
-    m: 1,
-    km: 1000,
-    cm: 0.01,
-    mm: 0.001,
-    mi: 1609.344,
-    yd: 0.9144,
-    ft: 0.3048,
-    in: 0.0254,
-  },
-  mass: {
-    kg: 1,
-    g: 0.001,
-    mg: 0.000001,
-    lb: 0.45359237,
-    oz: 0.0283495231,
-  },
-  data: {
-    b: 1,
-    kb: 1024,
-    mb: 1024 * 1024,
-    gb: 1024 * 1024 * 1024,
-    tb: 1024 * 1024 * 1024 * 1024,
-  },
-  time: {
-    s: 1,
-    min: 60,
-    hr: 3600,
-    day: 86400,
-  },
-  speed: {
-    ms: 1,
-    kmh: 1 / 3.6,
-    mph: 0.44704,
-  },
+const MASS_TO_KG: Record<string, { factor: number; code: string }> = {
+  kg: { factor: 1, code: 'kg' },
+  kilogram: { factor: 1, code: 'kg' },
+  kilograms: { factor: 1, code: 'kg' },
+  g: { factor: 0.001, code: 'g' },
+  gram: { factor: 0.001, code: 'g' },
+  grams: { factor: 0.001, code: 'g' },
+  lb: { factor: 0.45359237, code: 'lb' },
+  lbs: { factor: 0.45359237, code: 'lb' },
+  pound: { factor: 0.45359237, code: 'lb' },
+  pounds: { factor: 0.45359237, code: 'lb' },
 };
 
-export function convertUnits(
-  amount: number,
-  rawFrom: string,
-  rawTo: string,
-): UnitConversionResult | null {
-  const fromUnit = UNIT_ALIASES[rawFrom.toLowerCase()];
-  const toUnit = UNIT_ALIASES[rawTo.toLowerCase()];
-  if (!fromUnit || !toUnit || !Number.isFinite(amount)) return null;
+export function parseAndConvertText(input: string): UnitConversionResult | null {
+  const match = input
+    .toLowerCase()
+    .match(/(\d+(?:\.\d+)?)\s*([a-z°]+)\s+(?:to|in|into)\s+([a-z°]+)/i);
+  if (!match) return null;
 
-  // Temperature
-  if (['c', 'f', 'k'].includes(fromUnit) && ['c', 'f', 'k'].includes(toUnit)) {
-    let celsius = amount;
-    if (fromUnit === 'f') celsius = ((amount - 32) * 5) / 9;
-    else if (fromUnit === 'k') celsius = amount - 273.15;
+  const amount = parseFloat(match[1]);
+  const fromRaw = match[2].replace(/^°/, '');
+  const toRaw = match[3].replace(/^°/, '');
+  if (!Number.isFinite(amount)) return null;
 
-    let out = celsius;
-    if (toUnit === 'f') out = (celsius * 9) / 5 + 32;
-    else if (toUnit === 'k') out = celsius + 273.15;
+  if ((fromRaw === 'c' || fromRaw === 'celsius') && (toRaw === 'f' || toRaw === 'fahrenheit')) {
+    const out = Math.round(((amount * 9) / 5 + 32) * 100) / 100;
+    return { value: out, fromUnit: '°C', toUnit: '°F', formatted: `${amount}°C is ${out}°F` };
+  }
+  if ((fromRaw === 'f' || fromRaw === 'fahrenheit') && (toRaw === 'c' || toRaw === 'celsius')) {
+    const out = Math.round((((amount - 32) * 5) / 9) * 100) / 100;
+    return { value: out, fromUnit: '°F', toUnit: '°C', formatted: `${amount}°F is ${out}°C` };
+  }
 
-    const rounded = Math.round(out * 10000) / 10000;
+  const lenFrom = LENGTH_TO_METERS[fromRaw];
+  const lenTo = LENGTH_TO_METERS[toRaw];
+  if (lenFrom && lenTo) {
+    const out = Math.round(((amount * lenFrom.factor) / lenTo.factor) * 1000) / 1000;
     return {
-      value: amount,
-      fromUnit,
-      toUnit,
-      result: rounded,
-      formatted: `${amount} °${fromUnit.toUpperCase()} = ${rounded} °${toUnit.toUpperCase()}`,
+      value: out,
+      fromUnit: lenFrom.code,
+      toUnit: lenTo.code,
+      formatted: `${amount} ${lenFrom.code} is ${out} ${lenTo.code}`,
     };
   }
 
-  for (const factors of Object.values(LINEAR_CATEGORIES)) {
-    if (fromUnit in factors && toUnit in factors) {
-      const base = amount * factors[fromUnit];
-      const out = base / factors[toUnit];
-      const rounded = Math.round(out * 10000) / 10000;
-      return {
-        value: amount,
-        fromUnit,
-        toUnit,
-        result: rounded,
-        formatted: `${amount} ${fromUnit} = ${rounded} ${toUnit}`,
-      };
-    }
+  const massFrom = MASS_TO_KG[fromRaw];
+  const massTo = MASS_TO_KG[toRaw];
+  if (massFrom && massTo) {
+    const out = Math.round(((amount * massFrom.factor) / massTo.factor) * 1000) / 1000;
+    return {
+      value: out,
+      fromUnit: massFrom.code,
+      toUnit: massTo.code,
+      formatted: `${amount} ${massFrom.code} is ${out} ${massTo.code}`,
+    };
   }
 
   return null;
-}
-
-export function parseAndConvertText(text: string): UnitConversionResult | null {
-  const match = text
-    .toLowerCase()
-    .match(/(-?\d+(?:\.\d+)?)\s*([a-zA-Z]+)\s+(?:to|in|into|me|mein)\s+([a-zA-Z]+)/);
-  if (!match) return null;
-  const val = parseFloat(match[1]);
-  return convertUnits(val, match[2], match[3]);
 }

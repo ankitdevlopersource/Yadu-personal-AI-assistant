@@ -1,5 +1,5 @@
 import { evaluateMathExpression, parseAndConvertText } from './mathAndUnits';
-import type { BrainContext, BrainOutput, BrainSideEffect, ContactItem } from './types';
+import type { BrainContext, BrainOutput, ContactItem } from './types';
 
 export const DEVELOPER_INFO = {
   name: 'Ankit Yadav',
@@ -78,17 +78,23 @@ const MOTIVATION_HI = [
 
 const APP_CATALOG: Array<{ aliases: string[]; appName: string; url?: string }> = [
   { aliases: ['whatsapp', 'watsapp'], appName: 'WhatsApp', url: 'https://web.whatsapp.com' },
+  { aliases: ['youtube music', 'yt music'], appName: 'YouTube Music', url: 'https://music.youtube.com' },
   { aliases: ['youtube', 'yt'], appName: 'YouTube', url: 'https://www.youtube.com' },
+  { aliases: ['gmail', 'email', 'mail'], appName: 'Gmail', url: 'https://mail.google.com' },
+  { aliases: ['google drive', 'drive'], appName: 'Google Drive', url: 'https://drive.google.com' },
+  { aliases: ['google docs', 'docs'], appName: 'Google Docs', url: 'https://docs.google.com' },
+  { aliases: ['google calendar', 'calendar'], appName: 'Google Calendar', url: 'https://calendar.google.com' },
   { aliases: ['instagram', 'insta'], appName: 'Instagram', url: 'https://www.instagram.com' },
   { aliases: ['facebook', 'fb'], appName: 'Facebook', url: 'https://www.facebook.com' },
   { aliases: ['chrome', 'browser'], appName: 'Chrome', url: 'https://www.google.com' },
   { aliases: ['google maps', 'maps'], appName: 'Google Maps', url: 'https://maps.google.com' },
+  { aliases: ['google'], appName: 'Google', url: 'https://www.google.com' },
+  { aliases: ['music', 'spotify', 'gaana'], appName: 'YouTube Music', url: 'https://music.youtube.com' },
   { aliases: ['camera'], appName: 'Camera' },
   { aliases: ['gallery', 'photos'], appName: 'Gallery' },
   { aliases: ['calculator', 'calc'], appName: 'Calculator' },
   { aliases: ['contacts', 'contact'], appName: 'Contacts' },
   { aliases: ['dialer', 'phone app'], appName: 'Dialer' },
-  { aliases: ['music', 'spotify', 'gaana'], appName: 'Music' },
   { aliases: ['wi-fi settings', 'wifi settings'], appName: 'Wi-Fi Settings' },
   { aliases: ['bluetooth settings'], appName: 'Bluetooth Settings' },
   { aliases: ['location settings'], appName: 'Location Settings' },
@@ -417,6 +423,19 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     /whatsapp/.test(lower) ||
     (/\b(message|msg)\b/.test(lower) && /\b(bhejo|bhejna|likho|send)\b/.test(lower))
   ) {
+    if (!ctx.settings.permissions.whatsapp) {
+      const msg = 'WhatsApp permission is turned off in Settings, Sir. Enable WhatsApp permission to send messages or open chats.';
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'whatsapp',
+      };
+    }
+
     if (!ctx.device.whatsappInstalled) {
       const msg = 'WhatsApp is not installed on this device, Sir.';
       return {
@@ -429,17 +448,27 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
 
-    // Pure open WhatsApp
     if (/^(?:mera\s+|open\s+|my\s+)?whatsapp\s*(?:kholo|open|chalao|karo)?$/i.test(query) || /^(?:open|launch|start)\s+(?:my\s+)?whatsapp$/i.test(query)) {
-      const msg = 'Opening WhatsApp, Sir.';
+      if (!ctx.settings.permissions.appLaunch) {
+        const msg = 'App & website launch permission is disabled in Settings, Sir.';
+        return {
+          intent: 'permission_required',
+          language: lang,
+          replyText: msg,
+          speechText: msg,
+          nextPendingFlow: null,
+          sideEffects: [],
+          missingPermission: 'appLaunch',
+        };
+      }
+      const msg = 'Preparing WhatsApp Web...';
       return {
         intent: 'whatsapp_open',
         language: lang,
         replyText: msg,
-        speechText: msg,
+        speechText: 'Opening WhatsApp.',
         nextPendingFlow: null,
         sideEffects: [{ type: 'open_app', appName: 'WhatsApp', url: 'https://web.whatsapp.com' }],
-        actionSummary: 'Opened WhatsApp',
       };
     }
 
@@ -452,6 +481,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
         speechText: msg,
         nextPendingFlow: null,
         sideEffects: [],
+        missingPermission: 'contacts',
       };
     }
 
@@ -486,7 +516,6 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     const contact = matches[0];
-    // Open specific WhatsApp chat directly
     if (/\bchat\b/.test(lower) && !/\b(message|bhejo|likho|send)\b/.test(lower)) {
       const msg = `Opening ${contact.name}'s WhatsApp chat, Sir.`;
       return {
@@ -500,7 +529,6 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
 
-    // Ask for message text before sending
     const msg = 'Sir, kya message bhejna hai?';
     return {
       intent: 'whatsapp_ask_message',
@@ -543,6 +571,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     if (!ctx.settings.permissions.contacts || !ctx.settings.permissions.phoneCall) {
+      const missingPerm = !ctx.settings.permissions.phoneCall ? 'phoneCall' : 'contacts';
       const msg = 'Contacts or Phone Call permission is turned off in Settings, Sir. Enable permissions to use voice calling.';
       return {
         intent: 'permission_required',
@@ -551,10 +580,10 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
         speechText: msg,
         nextPendingFlow: null,
         sideEffects: [],
+        missingPermission: missingPerm,
       };
     }
 
-    // Contact search only
     if (/contacts\s+(?:mein|me|in)/.test(lower) && /\b(search|find|dhundho)\b/.test(lower)) {
       const q = query
         .replace(/contacts\s+(?:mein|me|in)/gi, '')
@@ -570,7 +599,6 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       return { intent: 'contact_search_result', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
     }
 
-    // Direct phone number call
     const phoneNum = extractPhoneDigits(query);
     if (phoneNum) {
       const msg = `Sir, kya main ${phoneNum} par call kar doon?`;
@@ -594,7 +622,6 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
 
-    // Contact name lookup
     const targetName = extractCallTarget(query);
     const matches = findMatchingContacts(ctx.contacts, targetName);
     if (matches.length === 0) {
@@ -665,7 +692,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     return { intent: 'smalltalk_status', language: 'hi', replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
-  // 7. Relative Reminders ("mujhe 10 minute baad yaad dilana") & Explicit Reminders
+  // 7. Relative Reminders & Explicit Reminders
   if (/yaad\s+dilana|remind\s+me|reminder/.test(lower)) {
     const duration = parseTimerDurationSeconds(lower);
     if (duration) {
@@ -793,12 +820,28 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   }
 
   // 11. Online Searches (Zero AI API)
-  const isChromeGoogle = /chrome\s+mein\s+google\s+search|google\s+(?:par|on|search)?|^(?:search|find)\s+/.test(lower);
+  const isChromeGoogle = /chrome\s+mein\s+google\s+search|google\s+(?:par|on|search)\b|^(?:search|find)\s+/.test(lower);
   const isYoutubeSearch = /youtube/.test(lower) && /search|play|dhundho|dikhao|lectures|video/.test(lower);
   const isWeather = /weather|mausam|temperature/.test(lower);
   const isMapsNavigate = /navigate\s+to|directions\s+to/.test(lower);
 
   if (isChromeGoogle || isYoutubeSearch || isWeather || isMapsNavigate) {
+    if (!ctx.settings.permissions.onlineAccess) {
+      const msg =
+        lang === 'hi'
+          ? 'Sir, Online Search permission Settings mein band hai. Use enable karne ke baad main online search kar sakta hoon.'
+          : 'Online search permission is disabled in Settings, Sir. Enable Online Access to search the web.';
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'onlineAccess',
+      };
+    }
+
     if (!ctx.isOnline) {
       const msg =
         lang === 'hi'
@@ -808,6 +851,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     if (isYoutubeSearch) {
+      if (!ctx.settings.permissions.appLaunch) {
+        const msg = 'App & website launch permission is disabled in Settings, Sir.';
+        return {
+          intent: 'permission_required',
+          language: lang,
+          replyText: msg,
+          speechText: msg,
+          nextPendingFlow: null,
+          sideEffects: [],
+          missingPermission: 'appLaunch',
+        };
+      }
       const cleaned = query.replace(/youtube|par|on|mein|search|karo/gi, '').trim() || 'YADU';
       const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleaned)}`;
       return {
@@ -834,6 +889,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     if (isMapsNavigate) {
+      if (!ctx.settings.permissions.appLaunch) {
+        const msg = 'App & website launch permission is disabled in Settings, Sir.';
+        return {
+          intent: 'permission_required',
+          language: lang,
+          replyText: msg,
+          speechText: msg,
+          nextPendingFlow: null,
+          sideEffects: [],
+          missingPermission: 'appLaunch',
+        };
+      }
       const dest = query.replace(/.*(?:navigate\s+to|directions\s+to)/i, '').trim() || 'Nawada';
       const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(dest)}`;
       return {
@@ -846,6 +913,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
 
+    if (!ctx.settings.permissions.appLaunch) {
+      const msg = 'App & website launch permission is disabled in Settings, Sir.';
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'appLaunch',
+      };
+    }
     const searchQ = query.replace(/chrome\s+mein|google\s*(?:par|on)?|search\s*(?:karo)?/gi, '').trim() || 'YADU';
     const url = `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`;
     return {
@@ -858,19 +937,33 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 12. Installed App Launcher
+  // 12. Installed App / Web URL Launcher
   if (/\b(open|launch|start|kholo|chalao)\b/.test(lower)) {
     for (const app of APP_CATALOG) {
-      if (app.aliases.some((alias) => lower.includes(alias))) {
-        const msg = `Opening ${app.appName}, Sir.`;
+      if (app.aliases.some((alias) => new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(lower))) {
+        if (!ctx.settings.permissions.appLaunch) {
+          const msg = `App & website launch permission is disabled in Settings, Sir. Enable it to open ${app.appName}.`;
+          return {
+            intent: 'permission_required',
+            language: lang,
+            replyText: msg,
+            speechText: msg,
+            nextPendingFlow: null,
+            sideEffects: [],
+            missingPermission: 'appLaunch',
+          };
+        }
+        const msg = app.url
+          ? `Preparing ${app.appName}...`
+          : `${app.appName} is a native Android system app and cannot be launched directly from Chrome Preview.`;
         return {
           intent: 'open_app',
           language: lang,
           replyText: msg,
-          speechText: msg,
+          speechText: app.url ? `Opening ${app.appName}, Sir.` : msg,
           nextPendingFlow: null,
           sideEffects: [{ type: 'open_app', appName: app.appName, url: app.url }],
-          actionSummary: `Opened ${app.appName}`,
+          actionSummary: app.url ? undefined : `Unavailable in browser: ${app.appName}`,
         };
       }
     }

@@ -36,7 +36,7 @@ import type {
   YaduSettings,
 } from '../engine/types';
 
-type SettingsSection = 'voice' | 'permissions' | 'themes' | 'phone' | 'memory' | 'android';
+export type SettingsSection = 'permissions' | 'voice' | 'themes' | 'phone' | 'memory' | 'android';
 
 interface AndroidFileEntry {
   path: string;
@@ -45,6 +45,7 @@ interface AndroidFileEntry {
 
 interface SettingsModalProps {
   open: boolean;
+  initialSection?: SettingsSection;
   onClose: () => void;
   settings: YaduSettings;
   palette: ThemePalette;
@@ -78,6 +79,7 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  initialSection = 'permissions',
   onClose,
   settings,
   palette,
@@ -106,7 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onImportBackup,
   onClearAllData,
 }) => {
-  const [section, setSection] = useState<SettingsSection>('voice');
+  const [section, setSection] = useState<SettingsSection>(initialSection);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [historySearch, setHistorySearch] = useState('');
   const [newContactName, setNewContactName] = useState('');
@@ -114,6 +116,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [androidFiles, setAndroidFiles] = useState<AndroidFileEntry[]>([]);
   const [selectedAndroidPath, setSelectedAndroidPath] = useState('');
   const [androidCode, setAndroidCode] = useState('');
+  const [browserMicState, setBrowserMicState] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'>('checking');
+  const [micCheckNote, setMicCheckNote] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setSection(initialSection);
+    }
+  }, [open, initialSection]);
 
   useEffect(() => {
     if (!open) return;
@@ -126,6 +136,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       };
     }
   }, [open]);
+
+  useEffect(() => {
+    if (!open || section !== 'permissions') return;
+    setMicCheckNote('');
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
+      setBrowserMicState('prompt');
+      return;
+    }
+    navigator.permissions
+      .query({ name: 'microphone' as PermissionName })
+      .then((res) => {
+        if (res.state === 'granted' || res.state === 'denied' || res.state === 'prompt') {
+          setBrowserMicState(res.state);
+        } else {
+          setBrowserMicState('prompt');
+        }
+      })
+      .catch(() => setBrowserMicState('prompt'));
+  }, [open, section]);
+
+  const handleRequestBrowserMic = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setBrowserMicState('unsupported');
+      setMicCheckNote('Browser microphone API is unavailable in this environment.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setBrowserMicState('granted');
+      onUpdateSettings({ permissions: { ...settings.permissions, microphone: true } });
+      setMicCheckNote('Browser microphone access granted.');
+    } catch {
+      setBrowserMicState('denied');
+      setMicCheckNote('Microphone permission blocked in Chrome site settings.');
+    }
+  };
 
   useEffect(() => {
     if (!open || section !== 'android' || androidFiles.length > 0) return;
@@ -159,7 +206,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="YADU Settings"
-      className="fixed inset-0 z-50 bg-[#02040a]/95 backdrop-blur-md flex flex-col"
+      className="fixed inset-0 z-50 bg-[#040509]/95 backdrop-blur-md flex flex-col"
     >
       {/* Top Settings Header */}
       <div className="border-b border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-4 shrink-0">
@@ -173,7 +220,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close Settings"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-700 text-xs font-medium text-slate-200 hover:bg-slate-800 min-h-[40px]"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-700 text-xs font-medium text-slate-200 hover:bg-slate-800 min-h-[40px]"
         >
           <X className="w-4 h-4" />
           <span>Done</span>
@@ -184,12 +231,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       <div className="border-b border-slate-800 px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto shrink-0">
         {(
           [
-            { id: 'voice', label: 'Voice & Wake Word' },
-            { id: 'permissions', label: 'Mode & Permissions' },
-            { id: 'themes', label: 'Themes & Models' },
+            { id: 'permissions', label: 'Permissions' },
+            { id: 'voice', label: 'Voice & Siri' },
+            { id: 'themes', label: 'Orb Themes & Models' },
             { id: 'phone', label: 'Contacts & Controls' },
             { id: 'memory', label: 'Memory & History' },
-            { id: 'android', label: 'Android Source (14 Modules)' },
+            { id: 'android', label: 'Android Source' },
           ] as Array<{ id: SettingsSection; label: string }>
         ).map((tab) => {
           const active = section === tab.id;
@@ -198,7 +245,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setSection(tab.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors min-h-[40px] ${
                 active ? 'text-slate-950' : 'text-slate-400 hover:text-white bg-slate-900/70'
               }`}
               style={active ? { backgroundColor: palette.accent } : undefined}
@@ -212,8 +259,215 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {/* Scrollable Settings Content */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-4xl mx-auto space-y-6">
+          {section === 'permissions' && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="text-base font-semibold text-white">Customize Assistant Permissions</h3>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Control exactly what {settings.assistantName} can access on your device and browser.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleOnline}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-700 bg-slate-900/60 text-xs font-medium text-white min-h-[40px] whitespace-nowrap shrink-0"
+                >
+                  {isOnline ? <Globe className="w-4 h-4 text-sky-400" /> : <WifiOff className="w-4 h-4 text-amber-400" />}
+                  <span>{isOnline ? 'Online Mode' : 'Offline Mode'}</span>
+                </button>
+              </div>
+
+              {/* Quick Permission Presets */}
+              <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-5">
+                <span className="text-xs text-slate-400 mr-1">Quick Presets:</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      permissions: {
+                        microphone: true,
+                        autoFollowUp: true,
+                        appLaunch: true,
+                        onlineAccess: true,
+                        contacts: true,
+                        phoneCall: true,
+                        whatsapp: true,
+                        notifications: true,
+                      },
+                    })
+                  }
+                  className="px-3 py-2 rounded-xl border border-slate-700 bg-slate-900/50 text-xs font-medium text-slate-200 hover:text-white hover:border-slate-500 min-h-[40px] whitespace-nowrap shrink-0"
+                >
+                  Allow All
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      permissions: {
+                        microphone: true,
+                        autoFollowUp: true,
+                        appLaunch: false,
+                        onlineAccess: false,
+                        contacts: false,
+                        phoneCall: false,
+                        whatsapp: false,
+                        notifications: true,
+                      },
+                    })
+                  }
+                  className="px-3 py-2 rounded-xl border border-slate-700 bg-slate-900/50 text-xs font-medium text-slate-200 hover:text-white hover:border-slate-500 min-h-[40px] whitespace-nowrap shrink-0"
+                >
+                  Voice Only (Strict Privacy)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateSettings({
+                      permissions: {
+                        ...settings.permissions,
+                        microphone: true,
+                        onlineAccess: false,
+                        appLaunch: true,
+                      },
+                    })
+                  }
+                  className="px-3 py-2 rounded-xl border border-slate-700 bg-slate-900/50 text-xs font-medium text-slate-200 hover:text-white hover:border-slate-500 min-h-[40px] whitespace-nowrap shrink-0"
+                >
+                  Offline Local Only
+                </button>
+              </div>
+
+              {/* Browser Microphone Hardware Access */}
+              <div className="rounded-xl border border-slate-800 bg-[#0b0e18] p-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-semibold text-white">
+                    Browser Microphone Status: <span className="capitalize text-sky-300">{browserMicState}</span>
+                  </div>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    {micCheckNote || 'Grant Chrome microphone permission for reliable voice listening.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRequestBrowserMic}
+                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-950 min-h-[40px] whitespace-nowrap shrink-0"
+                  style={{ backgroundColor: palette.accent }}
+                >
+                  Grant / Test Mic
+                </button>
+              </div>
+
+              {/* Individual Customizable Permission Switches */}
+              <div className="space-y-3 border-t border-slate-800/80 pt-5">
+                <h4 className="text-xs font-medium text-slate-400">
+                  Individual App & Device Permissions
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {(
+                    [
+                      {
+                        key: 'microphone',
+                        label: 'Microphone Voice Input',
+                        desc: 'Listen to spoken commands via mic',
+                      },
+                      {
+                        key: 'autoFollowUp',
+                        label: 'Hands-Free Follow-Up',
+                        desc: 'Auto-listen for next command after reply',
+                      },
+                      {
+                        key: 'appLaunch',
+                        label: 'Open Apps & Websites',
+                        desc: 'Launch YouTube, Google, Gmail & Maps',
+                      },
+                      {
+                        key: 'onlineAccess',
+                        label: 'Online Search & Weather',
+                        desc: 'Allow Google/YouTube searches & weather',
+                      },
+                      {
+                        key: 'contacts',
+                        label: 'Contacts Access',
+                        desc: 'Look up saved contacts by voice',
+                      },
+                      {
+                        key: 'phoneCall',
+                        label: 'Phone Calling',
+                        desc: 'Dial saved numbers after confirmation',
+                      },
+                      {
+                        key: 'whatsapp',
+                        label: 'WhatsApp Messaging',
+                        desc: 'Open chats & prepare WhatsApp messages',
+                      },
+                      {
+                        key: 'notifications',
+                        label: 'Timers & Alert Chimes',
+                        desc: 'Play completion tones & reminders',
+                      },
+                    ] as const
+                  ).map((perm) => {
+                    const enabled = settings.permissions[perm.key];
+                    return (
+                      <label
+                        key={perm.key}
+                        className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl border border-slate-800 bg-[#0b0e18] text-slate-200 cursor-pointer hover:border-slate-700 min-h-[56px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-white truncate">{perm.label}</div>
+                          <div className="text-[11px] text-slate-400 truncate">{perm.desc}</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          aria-label={perm.label}
+                          checked={enabled}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              permissions: { ...settings.permissions, [perm.key]: e.target.checked },
+                            })
+                          }
+                          className="accent-sky-400 w-4 h-4 shrink-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-3 border-t border-slate-800/80 pt-5 text-xs">
+                <h4 className="text-xs font-medium text-slate-400">
+                  Device Environment Conditions
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onToggleDevice('simAvailable')}
+                    className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-800 bg-[#0b0e18] text-slate-200 min-h-[44px]"
+                  >
+                    <span>SIM / Cellular Network</span>
+                    <span className="font-mono-tabular text-sky-400">
+                      {device.simAvailable ? 'Active' : 'Missing'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onToggleDevice('whatsappInstalled')}
+                    className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-800 bg-[#0b0e18] text-slate-200 min-h-[44px]"
+                  >
+                    <span>WhatsApp Package</span>
+                    <span className="font-mono-tabular text-sky-400">
+                      {device.whatsappInstalled ? 'Installed' : 'Not Found'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {section === 'voice' && (
-            <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 sm:p-6 space-y-4">
+            <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
               <h3 className="text-base font-semibold text-white">Voice, Language & Wake-Word</h3>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -323,7 +577,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.1}
                     value={settings.speechRate}
                     onChange={(e) => onUpdateSettings({ speechRate: parseFloat(e.target.value) })}
-                    className="w-48 accent-cyan-400"
+                    className="w-48 accent-sky-400"
                   />
                 </div>
                 <div className="flex items-center justify-between text-xs text-slate-300">
@@ -335,7 +589,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.1}
                     value={settings.speechPitch}
                     onChange={(e) => onUpdateSettings({ speechPitch: parseFloat(e.target.value) })}
-                    className="w-48 accent-cyan-400"
+                    className="w-48 accent-sky-400"
                   />
                 </div>
                 <div className="flex items-center justify-between text-xs text-slate-300">
@@ -347,7 +601,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     step={0.05}
                     value={settings.wakeWordSensitivity}
                     onChange={(e) => onUpdateSettings({ wakeWordSensitivity: parseFloat(e.target.value) })}
-                    className="w-48 accent-cyan-400"
+                    className="w-48 accent-sky-400"
                   />
                 </div>
               </div>
@@ -368,7 +622,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="checkbox"
                       checked={Boolean(settings[opt.key as keyof YaduSettings])}
                       onChange={(e) => onUpdateSettings({ [opt.key]: e.target.checked })}
-                      className="accent-cyan-400 w-4 h-4"
+                      className="accent-sky-400 w-4 h-4"
                     />
                   </label>
                 ))}
@@ -376,91 +630,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           )}
 
-          {section === 'permissions' && (
-            <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 sm:p-6 space-y-5">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-semibold text-white">Offline / Online Mode & Privacy</h3>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Core voice, calling, WhatsApp prep, and device actions work locally with zero cloud AI APIs.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onToggleOnline}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-slate-700 text-xs font-medium text-white"
-                >
-                  {isOnline ? <Globe className="w-4 h-4 text-cyan-400" /> : <WifiOff className="w-4 h-4 text-amber-400" />}
-                  <span>{isOnline ? 'Online Mode' : 'Offline Mode'}</span>
-                </button>
-              </div>
-
-              <div className="space-y-2.5 border-t border-slate-800 pt-4">
-                <h4 className="text-xs font-mono-tabular uppercase tracking-wider text-slate-400">
-                  Android Operation Permissions
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  {(
-                    [
-                      { key: 'microphone', label: 'Microphone (RECORD_AUDIO)' },
-                      { key: 'contacts', label: 'Contacts (READ_CONTACTS)' },
-                      { key: 'phoneCall', label: 'Phone Dial/Call (CALL_PHONE)' },
-                      { key: 'notifications', label: 'Persistent Service Notification' },
-                    ] as const
-                  ).map((perm) => (
-                    <label
-                      key={perm.key}
-                      className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200 cursor-pointer"
-                    >
-                      <span>{perm.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={settings.permissions[perm.key]}
-                        onChange={(e) =>
-                          onUpdateSettings({
-                            permissions: { ...settings.permissions, [perm.key]: e.target.checked },
-                          })
-                        }
-                        className="accent-cyan-400 w-4 h-4"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-2.5 border-t border-slate-800 pt-4 text-xs">
-                <h4 className="text-xs font-mono-tabular uppercase tracking-wider text-slate-400">
-                  Device Environment Conditions
-                </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => onToggleDevice('simAvailable')}
-                    className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200"
-                  >
-                    <span>SIM / Cellular Network</span>
-                    <span className="font-mono-tabular text-cyan-400">
-                      {device.simAvailable ? 'ACTIVE' : 'MISSING'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onToggleDevice('whatsappInstalled')}
-                    className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200"
-                  >
-                    <span>WhatsApp Package</span>
-                    <span className="font-mono-tabular text-cyan-400">
-                      {device.whatsappInstalled ? 'INSTALLED' : 'NOT FOUND'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
           {section === 'themes' && (
-            <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 sm:p-6 space-y-5">
-              <h3 className="text-base font-semibold text-white">Core Themes, Animation & Offline Models</h3>
+            <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-5">
+              <h3 className="text-base font-semibold text-white">Orb Themes, Animation & Offline Models</h3>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {(Object.values(THEME_PALETTES) as ThemePalette[]).map((t) => (
                   <button
@@ -469,7 +641,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onClick={() => onUpdateSettings({ themeId: t.id })}
                     className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs ${
                       settings.themeId === t.id
-                        ? 'border-cyan-400 bg-cyan-500/10 text-white'
+                        ? 'border-sky-400 bg-sky-500/10 text-white'
                         : 'border-slate-800 text-slate-300'
                     }`}
                   >
@@ -485,7 +657,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => onUpdateSettings({ themeId: 'custom' as ThemeId })}
                   className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs ${
                     settings.themeId === 'custom'
-                      ? 'border-cyan-400 bg-cyan-500/10 text-white'
+                      ? 'border-sky-400 bg-sky-500/10 text-white'
                       : 'border-slate-800 text-slate-300'
                   }`}
                 >
@@ -509,7 +681,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     />
                   </label>
                   <label className="flex items-center gap-2">
-                    Secondary Ring
+                    Secondary Wave
                     <input
                       type="color"
                       value={settings.customSecondary}
@@ -529,12 +701,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   step={0.1}
                   value={settings.animationSpeed}
                   onChange={(e) => onUpdateSettings({ animationSpeed: parseFloat(e.target.value) })}
-                  className="w-48 accent-cyan-400"
+                  className="w-48 accent-sky-400"
                 />
               </div>
 
               <div className="border-t border-slate-800 pt-4 space-y-2.5">
-                <h4 className="text-xs font-mono-tabular uppercase tracking-wider text-slate-400">
+                <h4 className="text-xs font-medium text-slate-400">
                   Local On-Device Models (Zero API Keys)
                 </h4>
                 {models.map((m) => (
@@ -587,8 +759,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {section === 'phone' && (
             <div className="space-y-5">
-              {/* System Toggles & Telemetry (Moved off main screen!) */}
-              <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 space-y-4">
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-base font-semibold text-white">Phone Controls & System Status</h3>
                   <span className="text-xs font-mono-tabular text-slate-400">
@@ -602,7 +773,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200"
                   >
                     <span className="flex items-center gap-1.5"><Flashlight className="w-3.5 h-3.5" />Flashlight</span>
-                    <span className="font-mono-tabular text-cyan-400">{device.flashlight ? 'ON' : 'OFF'}</span>
+                    <span className="font-mono-tabular text-sky-400">{device.flashlight ? 'ON' : 'OFF'}</span>
                   </button>
                   <button
                     type="button"
@@ -610,7 +781,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200"
                   >
                     <span className="flex items-center gap-1.5"><Wifi className="w-3.5 h-3.5" />Wi-Fi</span>
-                    <span className="font-mono-tabular text-cyan-400">{device.wifi ? 'ON' : 'OFF'}</span>
+                    <span className="font-mono-tabular text-sky-400">{device.wifi ? 'ON' : 'OFF'}</span>
                   </button>
                   <button
                     type="button"
@@ -618,7 +789,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200"
                   >
                     <span className="flex items-center gap-1.5"><Bluetooth className="w-3.5 h-3.5" />Bluetooth</span>
-                    <span className="font-mono-tabular text-cyan-400">{device.bluetooth ? 'ON' : 'OFF'}</span>
+                    <span className="font-mono-tabular text-sky-400">{device.bluetooth ? 'ON' : 'OFF'}</span>
                   </button>
                   <button
                     type="button"
@@ -626,7 +797,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex items-center justify-between px-3 py-2.5 rounded-xl border border-slate-800 text-slate-200"
                   >
                     <span className="flex items-center gap-1.5"><Moon className="w-3.5 h-3.5" />DND</span>
-                    <span className="font-mono-tabular text-cyan-400">{device.dnd ? 'ON' : 'OFF'}</span>
+                    <span className="font-mono-tabular text-sky-400">{device.dnd ? 'ON' : 'OFF'}</span>
                   </button>
                 </div>
                 <div className="flex items-center justify-between text-xs text-slate-300">
@@ -637,13 +808,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     max={100}
                     value={device.volume}
                     onChange={(e) => onChangeVolume(Number(e.target.value))}
-                    className="w-48 accent-cyan-400"
+                    className="w-48 accent-sky-400"
                   />
                 </div>
               </div>
 
-              {/* Local Contacts Directory */}
-              <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 space-y-3">
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-3">
                 <h3 className="text-base font-semibold text-white">Local Contacts (Calling & WhatsApp)</h3>
                 <form
                   onSubmit={(e) => {
@@ -702,8 +872,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Custom Commands / Routines & Saved Notes/Timers */}
-              <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 space-y-3">
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-3">
                 <h3 className="text-base font-semibold text-white">
                   Custom Commands, Notes ({notes.length}) & Reminders ({reminders.length})
                 </h3>
@@ -750,7 +919,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 ))}
                 {timers.length > 0 && (
-                  <div className="text-xs font-mono-tabular text-cyan-400 pt-1">
+                  <div className="text-xs font-mono-tabular text-sky-400 pt-1">
                     Active Timers: {timers.map((t) => `${t.label} (${t.remainingSeconds}s)`).join(', ')}
                   </div>
                 )}
@@ -759,7 +928,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {section === 'memory' && (
-            <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 sm:p-6 space-y-4">
+            <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h3 className="text-base font-semibold text-white flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-400" />
@@ -771,7 +940,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       type="checkbox"
                       checked={settings.memoryEnabled}
                       onChange={(e) => onUpdateSettings({ memoryEnabled: e.target.checked })}
-                      className="accent-cyan-400"
+                      className="accent-sky-400"
                     />
                     Memory Active
                   </label>
@@ -864,50 +1033,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {section === 'android' && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-slate-800 bg-[#090e1a] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="text-base font-semibold text-white">
-                    Native 14-Module Android Kotlin Project
+                    Native Android Kotlin Project
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
-                    Note: This browser container does not include Android SDK/Gradle to compile `.apk` binaries directly. Export the complete Kotlin + Jetpack Compose source project below and build the Debug APK, Release APK, or Release AAB using Android Studio or `.github/workflows/android-build.yml`.
+                    Build the native Android APK via GitHub Actions on `ankitdevlopersource/Yadu-personal-AI-assistant` or Android Studio.
                   </p>
                 </div>
-                <a
-                  href="/api/android-bundle.zip"
-                  download="yadu-android-source.zip"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium text-slate-950 whitespace-nowrap shrink-0"
-                  style={{ backgroundColor: palette.accent }}
-                >
-                  <Download className="w-4 h-4" />
-                  Export Android Source (.zip)
-                </a>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                <div className="lg:col-span-4 rounded-2xl border border-slate-800 bg-[#090e1a] p-3 max-h-[380px] overflow-y-auto space-y-1">
-                  {androidFiles.map((f) => (
-                    <button
-                      key={f.path}
-                      type="button"
-                      onClick={() => setSelectedAndroidPath(f.path)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-mono-tabular flex items-center gap-1.5 ${
-                        selectedAndroidPath === f.path
-                          ? 'bg-cyan-500/15 text-cyan-300'
-                          : 'text-slate-300 hover:bg-slate-900'
-                      }`}
-                    >
-                      <FileCode2 className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{f.path}</span>
-                    </button>
-                  ))}
+              {androidFiles.length > 0 ? (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                  <div className="lg:col-span-4 rounded-2xl border border-slate-800 bg-[#0b0e18] p-3 max-h-[380px] overflow-y-auto space-y-1">
+                    {androidFiles.map((f) => (
+                      <button
+                        key={f.path}
+                        type="button"
+                        onClick={() => setSelectedAndroidPath(f.path)}
+                        className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-mono-tabular flex items-center gap-1.5 ${
+                          selectedAndroidPath === f.path
+                            ? 'bg-sky-500/15 text-sky-300'
+                            : 'text-slate-300 hover:bg-slate-900'
+                        }`}
+                      >
+                        <FileCode2 className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{f.path}</span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-[#03060d] p-4 max-h-[380px] overflow-auto">
+                    <pre className="text-xs font-mono-tabular text-slate-200 whitespace-pre">
+                      {androidCode}
+                    </pre>
+                  </div>
                 </div>
-                <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-[#03060d] p-4 max-h-[380px] overflow-auto">
-                  <pre className="text-xs font-mono-tabular text-slate-200 whitespace-pre">
-                    {androidCode}
-                  </pre>
+              ) : (
+                <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 text-xs text-slate-400">
+                  Android Kotlin source modules are maintained in the repository (`android-yadu/`) for Gradle & GitHub Actions APK builds.
                 </div>
-              </div>
+              )}
             </div>
           )}
         </div>

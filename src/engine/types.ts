@@ -7,6 +7,7 @@ export type AssistantPersonality = 'respectful' | 'friendly' | 'concise';
 export type ResponseLength = 'brief' | 'balanced' | 'detailed';
 
 export type ThemeId =
+  | 'siri-prism'
   | 'classic-jarvis'
   | 'neon-cyan'
   | 'purple-ai'
@@ -47,12 +48,17 @@ export interface ContactItem {
 
 export interface PermissionSettings {
   microphone: boolean;
+  autoFollowUp: boolean;
+  appLaunch: boolean;
+  onlineAccess: boolean;
   contacts: boolean;
   phoneCall: boolean;
+  whatsapp: boolean;
   notifications: boolean;
 }
 
 export interface YaduSettings {
+  uiStyleVersion?: number;
   assistantName: string;
   wakeWord: string;
   wakeWordEnabled: boolean;
@@ -254,4 +260,5 @@ export interface BrainOutput {
   nextPendingFlow: PendingConversationFlow | null;
   sideEffects: BrainSideEffect[];
   actionSummary?: string;
+  missingPermission?: keyof PermissionSettings;
 }

@@ -3,11 +3,11 @@
 
 @layer base {
   :root {
-    --yadu-accent: #00d2ff;
-    --yadu-accent-secondary: #2563eb;
-    --yadu-bg: #050811;
-    --yadu-surface: #0b1120;
-    --yadu-border: rgba(56, 189, 248, 0.16);
+    --yadu-accent: #60a5fa;
+    --yadu-accent-secondary: #c084fc;
+    --yadu-bg: #040509;
+    --yadu-surface: #0b0e18;
+    --yadu-border: rgba(148, 163, 184, 0.16);
     --yadu-font-display: 'Outfit', system-ui, sans-serif;
     --yadu-font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
     --yadu-font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -27,21 +27,6 @@
   }
 }
 
-@keyframes yadu-spin-slow {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-@keyframes yadu-spin-reverse {
-  from { transform: rotate(360deg); }
-  to { transform: rotate(0deg); }
-}
-
-@keyframes yadu-pulse-breathe {
-  0%, 100% { transform: scale(1); opacity: 0.78; }
-  50% { transform: scale(1.045); opacity: 1; }
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -50,7 +35,6 @@
   }
 }
 
-/* Custom thin dark scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

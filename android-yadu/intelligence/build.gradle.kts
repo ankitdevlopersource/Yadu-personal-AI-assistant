@@ -20,4 +20,5 @@ dependencies {
     implementation(project(":calling"))
     implementation(project(":whatsapp"))
     implementation(project(":online"))
+    implementation(project(":automation"))
 }

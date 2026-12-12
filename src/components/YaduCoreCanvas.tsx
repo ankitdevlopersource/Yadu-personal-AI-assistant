@@ -11,6 +11,16 @@ interface YaduCoreCanvasProps {
   onCoreClick: () => void;
 }
 
+function getSiriSpectrum(palette: ThemePalette, mode: AssistantCoreState): string[] {
+  if (mode === 'offline') {
+    return ['#38bdf8', '#f59e0b', '#fb7185', '#2dd4bf'];
+  }
+  if (palette.id === 'siri-prism') {
+    return ['#38bdf8', '#6366f1', '#ec4899', '#2dd4bf', '#a855f7'];
+  }
+  return [palette.accent, palette.accentSecondary, '#ec4899', '#38bdf8'];
+}
+
 export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
   coreState,
   isOnline,
@@ -58,7 +68,6 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
         coreState: mode,
         isOnline: online,
         palette: pal,
-        assistantName: name,
         animationSpeed: spd,
         audioLevel: level,
       } = stateRef.current;
@@ -67,7 +76,7 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
         mode === 'sleeping' && !online ? 'offline' : mode;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const size = 380;
+      const size = 360;
       if (canvas.width !== size * dpr || canvas.height !== size * dpr) {
         canvas.width = size * dpr;
         canvas.height = size * dpr;
@@ -79,204 +88,172 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
 
       const cx = size / 2;
       const cy = size / 2;
-      const step = prefersReduced ? 0.004 : 0.022 * spd;
-      phase += step;
+      const baseStep =
+        effectiveMode === 'listening'
+          ? 0.036
+          : effectiveMode === 'speaking'
+            ? 0.044
+            : effectiveMode === 'processing'
+              ? 0.05
+              : 0.014;
+      phase += (prefersReduced ? 0.004 : baseStep) * spd;
 
-      const primary = effectiveMode === 'offline' ? '#38bdf8' : pal.accent;
-      const secondary = effectiveMode === 'offline' ? '#f59e0b' : pal.accentSecondary;
+      const colors = getSiriSpectrum(pal, effectiveMode);
+      const c1 = colors[0];
+      const c2 = colors[1];
+      const c3 = colors[2] || colors[0];
+      const c4 = colors[3] || colors[1];
 
-      // Deep radial glow
-      const glowRadius = effectiveMode === 'sleeping' || effectiveMode === 'offline' ? 142 : 176;
-      const bgGrad = ctx.createRadialGradient(cx, cy, 16, cx, cy, glowRadius);
-      bgGrad.addColorStop(0, `${primary}33`);
-      bgGrad.addColorStop(0.5, `${secondary}18`);
-      bgGrad.addColorStop(1, 'rgba(2, 4, 10, 0)');
-      ctx.fillStyle = bgGrad;
+      const breathe =
+        effectiveMode === 'listening'
+          ? 1 + level * 0.09 + Math.sin(phase * 1.8) * 0.025
+          : effectiveMode === 'speaking'
+            ? 1 + level * 0.11 + Math.sin(phase * 2.2) * 0.03
+            : effectiveMode === 'processing'
+              ? 0.96 + Math.sin(phase * 2.6) * 0.025
+              : 1 + Math.sin(phase * 0.9) * 0.02;
+
+      const orbRadius = 96 * breathe;
+
+      const auraRadius = effectiveMode === 'sleeping' || effectiveMode === 'offline' ? 148 : 172;
+      const aura = ctx.createRadialGradient(cx, cy, orbRadius * 0.35, cx, cy, auraRadius);
+      aura.addColorStop(0, `${c2}44`);
+      aura.addColorStop(0.45, `${c3}24`);
+      aura.addColorStop(0.75, `${c1}14`);
+      aura.addColorStop(1, 'rgba(4, 4, 8, 0)');
+      ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(cx, cy, glowRadius, 0, Math.PI * 2);
+      ctx.arc(cx, cy, auraRadius, 0, Math.PI * 2);
       ctx.fill();
 
-      // State 1 & 5: Sleeping / Offline — Subtle glowing circular core
-      if (effectiveMode === 'sleeping' || effectiveMode === 'offline') {
-        const breathe = 1 + Math.sin(phase * 1.05) * 0.018;
+      const baseSphere = ctx.createRadialGradient(
+        cx - orbRadius * 0.25,
+        cy - orbRadius * 0.28,
+        orbRadius * 0.12,
+        cx,
+        cy,
+        orbRadius,
+      );
+      baseSphere.addColorStop(0, '#182338');
+      baseSphere.addColorStop(0.65, '#090d1a');
+      baseSphere.addColorStop(1, '#04050c');
+      ctx.fillStyle = baseSphere;
+      ctx.beginPath();
+      ctx.arc(cx, cy, orbRadius, 0, Math.PI * 2);
+      ctx.fill();
 
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(phase * 0.14);
-        for (let i = 0; i < 60; i++) {
-          const ang = (i / 60) * Math.PI * 2;
-          const major = i % 5 === 0;
-          ctx.strokeStyle = major ? `${primary}bb` : `${primary}33`;
-          ctx.lineWidth = major ? 2 : 1;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(ang) * 130 * breathe, Math.sin(ang) * 130 * breathe);
-          ctx.lineTo(
-            Math.cos(ang) * (major ? 142 : 135) * breathe,
-            Math.sin(ang) * (major ? 142 : 135) * breathe,
-          );
-          ctx.stroke();
-        }
-        ctx.restore();
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, orbRadius - 1, 0, Math.PI * 2);
+      ctx.clip();
 
-        ctx.strokeStyle = `${primary}88`;
-        ctx.lineWidth = 2.5;
+      ctx.globalCompositeOperation = 'screen';
+
+      const ribbonSpecs =
+        effectiveMode === 'processing'
+          ? [
+              { color: c1, orbit: 24, angleOffset: 0, speed: 1.7, r: orbRadius * 0.72 },
+              { color: c2, orbit: 28, angleOffset: 2.1, speed: -1.4, r: orbRadius * 0.68 },
+              { color: c3, orbit: 22, angleOffset: 4.2, speed: 1.9, r: orbRadius * 0.65 },
+              { color: c4, orbit: 18, angleOffset: 1.1, speed: -1.6, r: orbRadius * 0.6 },
+            ]
+          : [
+              { color: c1, orbit: 26, angleOffset: 0, speed: 0.9, r: orbRadius * 0.85 },
+              { color: c2, orbit: 30, angleOffset: 1.6, speed: -0.75, r: orbRadius * 0.82 },
+              { color: c3, orbit: 28, angleOffset: 3.1, speed: 1.05, r: orbRadius * 0.78 },
+              { color: c4, orbit: 24, angleOffset: 4.7, speed: -0.85, r: orbRadius * 0.74 },
+            ];
+
+      ribbonSpecs.forEach((blob, i) => {
+        const dynOrbit =
+          blob.orbit *
+          (effectiveMode === 'listening' || effectiveMode === 'speaking' ? 1.15 + level * 0.45 : 0.75);
+        const bx = cx + Math.cos(phase * blob.speed + blob.angleOffset) * dynOrbit;
+        const by = cy + Math.sin(phase * (blob.speed * 1.15) + blob.angleOffset + i * 0.6) * dynOrbit;
+
+        const g = ctx.createRadialGradient(bx, by, 2, bx, by, blob.r);
+        const alpha =
+          effectiveMode === 'sleeping' || effectiveMode === 'offline' ? '88' : 'cc';
+        g.addColorStop(0, `${blob.color}${alpha}`);
+        g.addColorStop(0.55, `${blob.color}44`);
+        g.addColorStop(1, `${blob.color}00`);
+        ctx.fillStyle = g;
         ctx.beginPath();
-        ctx.arc(cx, cy, 110 * breathe, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.arc(bx, by, blob.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
 
-        ctx.strokeStyle = secondary;
-        ctx.lineWidth = 5;
+      const waveCount = effectiveMode === 'speaking' ? 4 : effectiveMode === 'listening' ? 3 : 2;
+      for (let w = 0; w < waveCount; w++) {
+        const waveColor = colors[w % colors.length];
+        const amp =
+          effectiveMode === 'speaking'
+            ? (18 + level * 26) * (1 - w * 0.14)
+            : effectiveMode === 'listening'
+              ? (12 + level * 20) * (1 - w * 0.16)
+              : effectiveMode === 'processing'
+                ? 10
+                : 7;
+        const freq = 0.032 + w * 0.011;
+        const speed = (w % 2 === 0 ? 1 : -1) * (1.8 + w * 0.45);
+
         ctx.beginPath();
-        ctx.arc(cx, cy, 92 * breathe, phase * 0.45, phase * 0.45 + Math.PI * 1.25);
-        ctx.stroke();
-
-        ctx.strokeStyle = primary;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 74 * breathe, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.fillStyle = '#e0f2fe';
-        ctx.font = '600 24px Outfit, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(name.toUpperCase(), cx, effectiveMode === 'offline' ? cy - 8 : cy);
-
-        if (effectiveMode === 'offline') {
-          ctx.fillStyle = '#fbbf24';
-          ctx.font = '500 10px "JetBrains Mono", monospace';
-          ctx.fillText('OFFLINE CORE', cx, cy + 16);
-        }
-      }
-
-      // State 2: Listening — Radial microphone spectrum & geometric mesh
-      if (effectiveMode === 'listening') {
-        const pulse = 1 + level * 0.14 + Math.sin(phase * 3.2) * 0.03;
-
-        const bars = 56;
-        for (let i = 0; i < bars; i++) {
-          const ang = (i / bars) * Math.PI * 2 + phase * 0.35;
-          const wave = Math.abs(Math.sin(phase * 5 + i * 0.4)) * (20 + level * 32);
-          const r1 = 92;
-          const r2 = r1 + 6 + wave;
-          ctx.strokeStyle = i % 2 === 0 ? primary : secondary;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
-          ctx.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2);
-          ctx.stroke();
-        }
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(-phase * 0.65);
-        ctx.strokeStyle = `${primary}aa`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        for (let k = 0; k <= 8; k++) {
-          const a = (k / 8) * Math.PI * 2;
-          const px = Math.cos(a) * 74 * pulse;
-          const py = Math.sin(a) * 74 * pulse;
-          if (k === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.strokeStyle = primary;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 50 * pulse, 0, Math.PI * 2);
-        ctx.stroke();
-
-        for (let b = -3; b <= 3; b++) {
-          const h = 10 + Math.abs(Math.sin(phase * 6.5 + b * 0.85)) * 24;
-          ctx.fillStyle = '#f0f9ff';
-          ctx.fillRect(cx + b * 7 - 1.5, cy - h / 2, 3, h);
-        }
-      }
-
-      // State 3: Processing — Orbiting isometric holographic arcs
-      if (effectiveMode === 'processing') {
-        [0, Math.PI / 3, -Math.PI / 3].forEach((tilt, idx) => {
-          ctx.save();
-          ctx.translate(cx, cy);
-          ctx.rotate(tilt + phase * (idx % 2 === 0 ? 1.2 : -0.95));
-          ctx.scale(1, 0.42);
-          ctx.strokeStyle = idx === 0 ? primary : `${secondary}dd`;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, 122, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
-        });
-
-        ctx.save();
-        ctx.translate(cx, cy);
-        ctx.rotate(phase * 1.5);
-        const r = 48;
-        ctx.strokeStyle = '#e0f2fe';
-        ctx.fillStyle = `${primary}33`;
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        for (let i = 0; i < 6; i++) {
-          const a = (i / 6) * Math.PI * 2;
-          const x = Math.cos(a) * r;
-          const y = Math.sin(a) * r;
-          if (i === 0) ctx.moveTo(x, y);
+        for (let x = cx - orbRadius; x <= cx + orbRadius; x += 2) {
+          const norm = (x - (cx - orbRadius)) / (orbRadius * 2);
+          const env = Math.sin(norm * Math.PI);
+          const y =
+            cy +
+            Math.sin((x - cx) * freq + phase * speed + w * 1.2) * amp * env +
+            Math.cos((x - cx) * freq * 0.6 - phase * 1.1) * (amp * 0.35) * env;
+          if (x === cx - orbRadius) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
+        ctx.strokeStyle = w === 0 ? 'rgba(255,255,255,0.72)' : `${waveColor}cc`;
+        ctx.lineWidth = w === 0 ? 2.6 : 2.2;
+        ctx.stroke();
+
+        ctx.lineTo(cx + orbRadius, cy + orbRadius);
+        ctx.lineTo(cx - orbRadius, cy + orbRadius);
         ctx.closePath();
+        const ribbonGrad = ctx.createLinearGradient(cx, cy - amp, cx, cy + orbRadius);
+        ribbonGrad.addColorStop(0, `${waveColor}38`);
+        ribbonGrad.addColorStop(1, `${waveColor}00`);
+        ctx.fillStyle = ribbonGrad;
         ctx.fill();
-        ctx.stroke();
-        ctx.restore();
       }
 
-      // State 4: Speaking — Audio-reactive dual-sine voice waveform sphere
-      if (effectiveMode === 'speaking') {
-        const ringPulse = 1 + Math.sin(phase * 3.8) * 0.035;
+      ctx.restore();
 
-        ctx.strokeStyle = `${secondary}cc`;
-        ctx.lineWidth = 10;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 118 * ringPulse, 0, Math.PI * 2);
-        ctx.stroke();
+      const gloss = ctx.createRadialGradient(
+        cx - orbRadius * 0.34,
+        cy - orbRadius * 0.36,
+        2,
+        cx - orbRadius * 0.28,
+        cy - orbRadius * 0.3,
+        orbRadius * 0.65,
+      );
+      gloss.addColorStop(0, 'rgba(255, 255, 255, 0.36)');
+      gloss.addColorStop(0.35, 'rgba(255, 255, 255, 0.08)');
+      gloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = gloss;
+      ctx.beginPath();
+      ctx.arc(cx, cy, orbRadius - 1, 0, Math.PI * 2);
+      ctx.fill();
 
-        ctx.strokeStyle = primary;
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 104 * ringPulse, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(cx, cy, 98 * ringPulse, 0, Math.PI * 2);
-        ctx.clip();
-
-        [
-          { amp: 28, freq: 0.052, speed: 5.8, color: primary, width: 2.8 },
-          { amp: 18, freq: 0.075, speed: -4.4, color: '#e0f2fe', width: 2.0 },
-          { amp: 14, freq: 0.038, speed: 3.3, color: secondary, width: 2.2 },
-        ].forEach((wave) => {
-          ctx.strokeStyle = wave.color;
-          ctx.lineWidth = wave.width;
-          ctx.beginPath();
-          for (let x = cx - 100; x <= cx + 100; x += 3) {
-            const norm = (x - (cx - 100)) / 200;
-            const envelope = Math.sin(norm * Math.PI);
-            const y =
-              cy +
-              Math.sin((x - cx) * wave.freq + phase * wave.speed) *
-                wave.amp *
-                envelope *
-                (0.75 + level * 0.65);
-            if (x === cx - 100) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.stroke();
-        });
-        ctx.restore();
-      }
+      const rim = ctx.createLinearGradient(
+        cx - orbRadius,
+        cy - orbRadius,
+        cx + orbRadius,
+        cy + orbRadius,
+      );
+      rim.addColorStop(0, 'rgba(255, 255, 255, 0.45)');
+      rim.addColorStop(0.5, `${c1}88`);
+      rim.addColorStop(1, `${c3}88`);
+      ctx.strokeStyle = rim;
+      ctx.lineWidth = effectiveMode === 'listening' || effectiveMode === 'speaking' ? 2.2 : 1.4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, orbRadius, 0, Math.PI * 2);
+      ctx.stroke();
 
       ctx.restore();
       rafId = requestAnimationFrame(renderFrame);
@@ -288,11 +265,11 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
 
   const displayedState = coreState === 'sleeping' && !isOnline ? 'offline' : coreState;
   const stateLabel: Record<AssistantCoreState, string> = {
-    sleeping: 'Sleeping · Say "Yadu" or tap core',
-    listening: 'Listening · Speak your command',
-    processing: 'Processing · Local command engine',
-    speaking: 'Speaking · Voice active',
-    offline: 'Offline Mode · Local core active',
+    sleeping: `Tap orb or say "${assistantName}"`,
+    listening: 'Listening…',
+    processing: 'Thinking…',
+    speaking: 'Speaking…',
+    offline: 'Offline Mode · Local Voice Ready',
   };
 
   return (
@@ -300,18 +277,18 @@ export const YaduCoreCanvas: React.FC<YaduCoreCanvasProps> = ({
       <button
         type="button"
         onClick={onCoreClick}
-        aria-label={`YADU core currently ${displayedState}. Tap to listen`}
+        aria-label={`${assistantName} voice orb currently ${displayedState}. Tap to talk`}
         data-testid="yadu-core-button"
         data-core-state={displayedState}
-        className="relative rounded-full p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98]"
+        className="relative rounded-full p-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 transition-transform duration-200 hover:scale-[1.03] active:scale-[0.97]"
       >
         <canvas
           ref={canvasRef}
           data-testid="yadu-core-canvas"
-          className="w-[290px] h-[290px] sm:w-[350px] sm:h-[350px] block"
+          className="w-[240px] h-[240px] sm:w-[290px] sm:h-[290px] block"
         />
       </button>
-      <p className="mt-2 text-xs font-mono-tabular tracking-wide text-slate-400">
+      <p className="mt-1 text-xs tracking-wide text-slate-400 font-medium">
         {stateLabel[displayedState]}
       </p>
     </div>

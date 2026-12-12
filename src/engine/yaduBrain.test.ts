@@ -46,24 +46,20 @@ test('developer identity works offline in Hindi and English', () => {
 });
 
 test('calling workflow asks confirmation, handles duplicates, and confirms before placing call', () => {
-  // Single match with Hinglish variation
   const step1 = processYaduCommand('Yadu, mummy ko call karo', createBaseContext());
   assert.equal(step1.intent, 'call_confirm_prompt');
   assert.equal(step1.replyText, 'Sir, kya main Mummy ko call kar doon?');
   assert.equal(step1.nextPendingFlow?.type, 'call_confirm');
 
-  // Confirmation
   const step2 = processYaduCommand('Yes', createBaseContext({ pendingFlow: step1.nextPendingFlow }));
   assert.equal(step2.intent, 'call_execute');
   assert.equal(step2.replyText, 'Calling Mummy.');
   assert.equal(step2.sideEffects[0]?.type, 'place_call');
 
-  // Duplicate contacts disambiguation (Rahul Sharma vs Rahul Verma)
   const dup = processYaduCommand('Yadu, Rahul ko call karo', createBaseContext());
   assert.equal(dup.intent, 'call_disambiguate');
   assert.equal(dup.nextPendingFlow?.type, 'call_disambiguate');
 
-  // Natural variation: "Please call my mother"
   const nat = processYaduCommand('Please call my mother', createBaseContext());
   assert.equal(nat.intent, 'call_confirm_prompt');
   assert.equal(nat.replyText, 'Sir, kya main Mummy ko call kar doon?');
@@ -102,4 +98,79 @@ test('safe offline math and unit converter work accurately', () => {
   const conv = parseAndConvertText('convert 5 km to miles');
   assert.ok(conv);
   assert.equal(conv.toUnit, 'mi');
+});
+
+test('all core app launch commands parse with Chrome-compatible URLs and never fake Opened status', () => {
+  const cases: Array<[string, string, string, string | undefined]> = [
+    ['Yadu, open YouTube', 'open_app', 'YouTube', 'https://www.youtube.com'],
+    ['Open Chrome', 'open_app', 'Chrome', 'https://www.google.com'],
+    ['Open Google', 'open_app', 'Google', 'https://www.google.com'],
+    ['Open Gmail', 'open_app', 'Gmail', 'https://mail.google.com'],
+    ['Open WhatsApp', 'whatsapp_open', 'WhatsApp', 'https://web.whatsapp.com'],
+    ['Open Camera', 'open_app', 'Camera', undefined],
+    ['Open Settings', 'open_app', 'Settings', undefined],
+    ['Open Calculator', 'open_app', 'Calculator', undefined],
+  ];
+
+  for (const [cmd, expectedIntent, expectedApp, expectedUrl] of cases) {
+    const res = processYaduCommand(cmd, createBaseContext());
+    assert.equal(res.intent, expectedIntent, `Unexpected intent for "${cmd}"`);
+    assert.doesNotMatch(res.replyText, /\bOpened\b/, `Must not claim Opened prematurely for "${cmd}"`);
+    const effect = res.sideEffects.find((e) => e.type === 'open_app');
+    assert.ok(effect && effect.type === 'open_app', `Missing open_app sideEffect for "${cmd}"`);
+    assert.equal(effect.appName, expectedApp);
+    assert.equal(effect.url, expectedUrl);
+  }
+});
+
+test('customizable permissions in Settings strictly block disabled capabilities', () => {
+  const noAppLaunch = processYaduCommand(
+    'Open YouTube',
+    createBaseContext({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        permissions: { ...DEFAULT_SETTINGS.permissions, appLaunch: false },
+      },
+    }),
+  );
+  assert.equal(noAppLaunch.intent, 'permission_required');
+  assert.equal(noAppLaunch.missingPermission, 'appLaunch');
+  assert.equal(noAppLaunch.sideEffects.length, 0);
+
+  const noOnline = processYaduCommand(
+    'Search AI news on Google',
+    createBaseContext({
+      isOnline: true,
+      settings: {
+        ...DEFAULT_SETTINGS,
+        permissions: { ...DEFAULT_SETTINGS.permissions, onlineAccess: false },
+      },
+    }),
+  );
+  assert.equal(noOnline.intent, 'permission_required');
+  assert.equal(noOnline.missingPermission, 'onlineAccess');
+
+  const noWhatsapp = processYaduCommand(
+    'Yadu, Mummy ko WhatsApp message bhejo',
+    createBaseContext({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        permissions: { ...DEFAULT_SETTINGS.permissions, whatsapp: false },
+      },
+    }),
+  );
+  assert.equal(noWhatsapp.intent, 'permission_required');
+  assert.equal(noWhatsapp.missingPermission, 'whatsapp');
+
+  const noPhoneCall = processYaduCommand(
+    'Yadu, Mummy ko call karo',
+    createBaseContext({
+      settings: {
+        ...DEFAULT_SETTINGS,
+        permissions: { ...DEFAULT_SETTINGS.permissions, phoneCall: false },
+      },
+    }),
+  );
+  assert.equal(noPhoneCall.intent, 'permission_required');
+  assert.equal(noPhoneCall.missingPermission, 'phoneCall');
 });

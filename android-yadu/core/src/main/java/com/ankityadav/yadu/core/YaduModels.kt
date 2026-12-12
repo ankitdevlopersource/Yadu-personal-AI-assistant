@@ -1,5 +1,10 @@
 package com.ankityadav.yadu.core
 
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
 enum class AssistantMode {
     SLEEPING,
     LISTENING,
@@ -46,5 +51,23 @@ data class BrainResult(
     val displayText: String,
     val speechText: String,
     val requiresConfirmation: Boolean = false,
-    val pendingActionPayload: String? = null
+    val pendingActionPayload: String? = null,
+    val requiresFollowUpListening: Boolean = false,
+    val actionSuccess: Boolean = true
 )
+
+object WakeWordBus {
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+    private val foregroundMicPaused = AtomicBoolean(false)
+
+    fun emitWakeDetected(phrase: String = "yadu") {
+        _events.tryEmit(phrase)
+    }
+
+    fun setForegroundMicPaused(paused: Boolean) {
+        foregroundMicPaused.set(paused)
+    }
+
+    fun isForegroundMicPaused(): Boolean = foregroundMicPaused.get()
+}

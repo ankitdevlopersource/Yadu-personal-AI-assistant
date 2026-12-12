@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Mic, MicOff, Send, Settings, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Check, ExternalLink, Mic, MicOff, Settings, Shield, X } from 'lucide-react';
 import {
   DEFAULT_ALARMS,
   DEFAULT_CONTACTS,
@@ -13,12 +13,14 @@ import {
   resolveThemePalette,
 } from './engine/defaults';
 import {
+  cancelSpeechSynthesis,
   createSpeechListener,
   playActivationChime,
   playTimerAlert,
   speakLocally,
   type SpeechRecognitionHandle,
 } from './engine/audioAndVoice';
+import { detectBrowserNavEnvironment, executeBrowserNavigation } from './engine/browserNav';
 import { processYaduCommand, stripWakeWord } from './engine/yaduBrain';
 import type {
   AlarmItem,
@@ -32,13 +34,14 @@ import type {
   OfflineModelId,
   OfflineModelOption,
   PendingConversationFlow,
+  PermissionSettings,
   ReminderItem,
   TaskItem,
   TimerItem,
   YaduSettings,
 } from './engine/types';
 import { YaduCoreCanvas } from './components/YaduCoreCanvas';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsModal, type SettingsSection } from './components/SettingsModal';
 
 interface PersistedSnapshot {
   settings: YaduSettings;
@@ -67,18 +70,28 @@ export default function App() {
   const saved = useMemo(() => loadPersistedState(), []);
 
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<SettingsSection>('permissions');
   const [coreState, setCoreState] = useState<AssistantCoreState>('sleeping');
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : false,
   );
-  const [settings, setSettings] = useState<YaduSettings>(() => ({
-    ...DEFAULT_SETTINGS,
-    ...(saved.settings || {}),
-    permissions: {
-      ...DEFAULT_SETTINGS.permissions,
-      ...(saved.settings?.permissions || {}),
-    },
-  }));
+  const [settings, setSettings] = useState<YaduSettings>(() => {
+    const merged: YaduSettings = {
+      ...DEFAULT_SETTINGS,
+      ...(saved.settings || {}),
+      permissions: {
+        ...DEFAULT_SETTINGS.permissions,
+        ...(saved.settings?.permissions || {}),
+      },
+    };
+    if ((saved.settings?.uiStyleVersion ?? 1) < 2) {
+      merged.uiStyleVersion = 2;
+      if (!saved.settings?.themeId || saved.settings.themeId === 'classic-jarvis') {
+        merged.themeId = 'siri-prism';
+      }
+    }
+    return merged;
+  });
   const [device, setDevice] = useState<DeviceState>(DEFAULT_DEVICE_STATE);
   const [contacts, setContacts] = useState<ContactItem[]>(() => saved.contacts || DEFAULT_CONTACTS);
   const [notes, setNotes] = useState<NoteItem[]>(() => saved.notes || DEFAULT_NOTES);
@@ -94,16 +107,23 @@ export default function App() {
   });
 
   const [pendingFlow, setPendingFlow] = useState<PendingConversationFlow | null>(null);
-  const [commandInput, setCommandInput] = useState('');
   const [liveTranscript, setLiveTranscript] = useState('');
-  const [latestResponse, setLatestResponse] = useState('Say "Yadu" or speak a command, Sir.');
+  const [latestResponse, setLatestResponse] = useState('How can I help you?');
   const [actionBadge, setActionBadge] = useState('');
+  const [pendingWebAction, setPendingWebAction] = useState<{ label: string; url: string } | null>(null);
+  const [blockedPermission, setBlockedPermission] = useState<keyof PermissionSettings | null>(null);
   const [isMicActive, setIsMicActive] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0.2);
   const [deleteNoteTarget, setDeleteNoteTarget] = useState<NoteItem | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const speechHandleRef = useRef<SpeechRecognitionHandle | null>(null);
+  const isMicActiveRef = useRef(false);
+  const keepConversationListeningRef = useRef(false);
+  const activeMicSessionIdRef = useRef(0);
+  const resumeTimerRef = useRef<number | null>(null);
+  const startVoiceSessionRef = useRef<() => void>(() => {});
+  const handleSubmitCommandRef = useRef<(rawText: string) => void>(() => {});
   const palette = useMemo(() => resolveThemePalette(settings), [settings]);
 
   // Persist local state cleanly
@@ -155,7 +175,7 @@ export default function App() {
           if (!t.running || t.remainingSeconds <= 0) return t;
           const next = t.remainingSeconds - 1;
           if (next === 0) {
-            if (settings.soundEffects) playTimerAlert();
+            if (settings.soundEffects && settings.permissions.notifications) playTimerAlert();
             setLatestResponse(`Timer "${t.label}" completed, Sir.`);
             return { ...t, remainingSeconds: 0, running: false };
           }
@@ -164,7 +184,7 @@ export default function App() {
       );
     }, 1000);
     return () => window.clearInterval(id);
-  }, [settings.soundEffects]);
+  }, [settings.soundEffects, settings.permissions.notifications]);
 
   useEffect(() => {
     if (coreState !== 'listening' && coreState !== 'speaking') {
@@ -176,6 +196,11 @@ export default function App() {
     }, 120);
     return () => window.clearInterval(id);
   }, [coreState]);
+
+  const openSettingsAt = useCallback((sec: SettingsSection) => {
+    setSettingsInitialSection(sec);
+    setSettingsOpen(true);
+  }, []);
 
   const executeRoutineActions = useCallback((routine: AutomationRoutine) => {
     routine.actions.forEach((act) => {
@@ -203,40 +228,107 @@ export default function App() {
   }, []);
 
   const speakResponse = useCallback(
-    (text: string, lang: 'en' | 'hi', afterEndState: AssistantCoreState = 'sleeping') => {
+    (
+      text: string,
+      lang: 'en' | 'hi',
+      afterEndState: AssistantCoreState = 'sleeping',
+      resumeListeningAfter = false,
+    ) => {
       speakLocally(text, {
         voiceName: settings.voiceName,
         rate: settings.speechRate,
         pitch: settings.speechPitch,
         lang,
         onStart: () => setCoreState('speaking'),
-        onEnd: () => setCoreState(isMicActive ? 'listening' : afterEndState),
+        onEnd: () => {
+          if (isMicActiveRef.current) {
+            setCoreState('listening');
+            return;
+          }
+          if (
+            resumeListeningAfter &&
+            settings.permissions.autoFollowUp &&
+            keepConversationListeningRef.current &&
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible'
+          ) {
+            if (resumeTimerRef.current !== null) {
+              window.clearTimeout(resumeTimerRef.current);
+            }
+            resumeTimerRef.current = window.setTimeout(() => {
+              resumeTimerRef.current = null;
+              if (keepConversationListeningRef.current && !isMicActiveRef.current) {
+                startVoiceSessionRef.current();
+              }
+            }, 220);
+            return;
+          }
+          setCoreState(afterEndState);
+        },
       });
     },
-    [settings.voiceName, settings.speechRate, settings.speechPitch, isMicActive],
+    [settings.voiceName, settings.speechRate, settings.speechPitch, settings.permissions.autoFollowUp],
   );
 
   const handleSideEffects = useCallback(
-    async (effects: BrainSideEffect[], lang: 'en' | 'hi') => {
+    async (
+      effects: BrainSideEffect[],
+      lang: 'en' | 'hi',
+      userInitiated: boolean,
+    ): Promise<{ overrideReply?: string; overrideBadge?: string }> => {
+      let overrideReply: string | undefined;
+      let overrideBadge: string | undefined;
+
       for (const effect of effects) {
         switch (effect.type) {
           case 'wake_only':
             if (settings.activationSound) playActivationChime();
             break;
-          case 'open_app':
+          case 'open_app': {
             setDevice((prev) => ({ ...prev, lastOpenedApp: effect.appName }));
-            setActionBadge(`Opened ${effect.appName}`);
+            if (effect.url) {
+              const nav = executeBrowserNavigation(
+                effect.url,
+                effect.appName,
+                detectBrowserNavEnvironment(userInitiated),
+              );
+              setPendingWebAction({ label: effect.appName, url: effect.url });
+              overrideReply = nav.statusMessage;
+              overrideBadge = nav.badgeText;
+            } else {
+              setPendingWebAction(null);
+              overrideBadge = `Unavailable in browser: ${effect.appName}`;
+            }
             break;
-          case 'place_call':
-            setActionBadge(`Dialing ${effect.contactName} (${effect.phone})`);
-            break;
-          case 'open_whatsapp_chat':
-            setActionBadge(
-              effect.message
-                ? `WhatsApp prepared for ${effect.contact.name}`
-                : `Opened WhatsApp chat: ${effect.contact.name}`,
+          }
+          case 'place_call': {
+            const telUrl = `tel:${encodeURIComponent(effect.phone.replace(/\s+/g, ''))}`;
+            const nav = executeBrowserNavigation(
+              telUrl,
+              `Call ${effect.contactName}`,
+              detectBrowserNavEnvironment(userInitiated),
             );
+            setPendingWebAction({ label: `Call ${effect.contactName}`, url: telUrl });
+            overrideReply = nav.statusMessage;
+            overrideBadge = nav.badgeText;
             break;
+          }
+          case 'open_whatsapp_chat': {
+            const digits = effect.contact.phone.replace(/\D/g, '');
+            const normalized = digits.length === 10 ? `91${digits}` : digits;
+            const waUrl = `https://api.whatsapp.com/send?phone=${normalized}${
+              effect.message ? `&text=${encodeURIComponent(effect.message)}` : ''
+            }`;
+            const nav = executeBrowserNavigation(
+              waUrl,
+              `WhatsApp (${effect.contact.name})`,
+              detectBrowserNavEnvironment(userInitiated),
+            );
+            setPendingWebAction({ label: `WhatsApp (${effect.contact.name})`, url: waUrl });
+            overrideReply = nav.statusMessage;
+            overrideBadge = nav.badgeText;
+            break;
+          }
           case 'toggle_flashlight':
             setDevice((prev) => ({ ...prev, flashlight: effect.value }));
             setActionBadge(`Flashlight ${effect.value ? 'ON' : 'OFF'}`);
@@ -303,7 +395,23 @@ export default function App() {
             break;
           }
           case 'online_action': {
-            if (effect.request.type === 'weather') {
+            if (effect.request.url) {
+              const labelMap: Record<string, string> = {
+                youtube_search: 'YouTube Search',
+                google_search: 'Google Search',
+                maps: 'Google Maps',
+                open_url: 'Website',
+              };
+              const label = labelMap[effect.request.type] || 'Web Link';
+              const nav = executeBrowserNavigation(
+                effect.request.url,
+                label,
+                detectBrowserNavEnvironment(userInitiated),
+              );
+              setPendingWebAction({ label, url: effect.request.url });
+              overrideReply = nav.statusMessage;
+              overrideBadge = nav.badgeText;
+            } else if (effect.request.type === 'weather') {
               try {
                 const resp = await fetch(`/api/online/weather?city=${encodeURIComponent(effect.request.query)}`);
                 if (resp.ok) {
@@ -323,18 +431,23 @@ export default function App() {
           }
         }
       }
+
+      return { overrideReply, overrideBadge };
     },
     [settings.activationSound, routines, executeRoutineActions, speakResponse],
   );
 
   const handleSubmitCommand = useCallback(
-    (rawText: string) => {
+    (rawText: string, options?: { userInitiated?: boolean }) => {
       const cleaned = rawText.trim();
       if (!cleaned) return;
+      const userInitiated = options?.userInitiated ?? false;
 
       setLiveTranscript(cleaned);
       setCoreState('processing');
       setActionBadge('');
+      setPendingWebAction(null);
+      setBlockedPermission(null);
 
       const { matchedWakeWord } = stripWakeWord(cleaned, settings.wakeWord);
       if (matchedWakeWord && settings.activationSound) {
@@ -355,10 +468,16 @@ export default function App() {
         pendingFlow,
       });
 
-      window.setTimeout(() => {
-        setLatestResponse(result.replyText);
-        setPendingFlow(result.nextPendingFlow);
-        if (result.actionSummary) setActionBadge(result.actionSummary);
+      setPendingFlow(result.nextPendingFlow);
+      if (result.missingPermission) {
+        setBlockedPermission(result.missingPermission);
+      }
+
+      void handleSideEffects(result.sideEffects, result.language, userInitiated).then((overrides) => {
+        const finalReply = overrides.overrideReply ?? result.replyText;
+        const finalBadge = overrides.overrideBadge ?? result.actionSummary ?? '';
+        setLatestResponse(finalReply);
+        if (finalBadge) setActionBadge(finalBadge);
 
         if (settings.memoryEnabled) {
           const nowTs = Date.now();
@@ -369,22 +488,27 @@ export default function App() {
             {
               id: `a-${nowTs + 1}`,
               role: 'assistant',
-              text: result.replyText,
+              text: finalReply,
               timestamp: nowTs + 1,
               intent: result.intent,
               mode: modeLabel,
-              actionSummary: result.actionSummary,
+              actionSummary: finalBadge || undefined,
             },
           ]);
         }
 
-        handleSideEffects(result.sideEffects, result.language);
+        const shouldAutoResume =
+          settings.permissions.autoFollowUp &&
+          keepConversationListeningRef.current &&
+          (result.intent === 'wake_word' || result.nextPendingFlow !== null || !overrides.overrideReply);
+
         speakResponse(
-          result.speechText,
+          overrides.overrideReply ? finalReply : result.speechText,
           result.language,
           result.intent === 'wake_word' || result.nextPendingFlow ? 'listening' : 'sleeping',
+          shouldAutoResume,
         );
-      }, 200);
+      });
     },
     [
       settings,
@@ -403,63 +527,130 @@ export default function App() {
     ],
   );
 
-  const handleToggleMic = useCallback(() => {
+  useEffect(() => {
+    handleSubmitCommandRef.current = (raw) => handleSubmitCommand(raw, { userInitiated: false });
+  }, [handleSubmitCommand]);
+
+  const startVoiceSession = useCallback(() => {
     if (!settings.permissions.microphone) {
-      setLatestResponse('Microphone permission is disabled in Settings, Sir.');
+      keepConversationListeningRef.current = false;
+      setBlockedPermission('microphone');
+      setLatestResponse('Microphone permission is turned off in Settings, Sir.');
+      setActionBadge('Customize Permissions in Settings');
       return;
     }
 
-    if (isMicActive) {
-      speechHandleRef.current?.stop();
-      setIsMicActive(false);
-      setCoreState('sleeping');
-      return;
+    setBlockedPermission(null);
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
     }
 
-    if (settings.activationSound) playActivationChime();
-    setCoreState('listening');
+    cancelSpeechSynthesis();
+    if (speechHandleRef.current) {
+      speechHandleRef.current.abort();
+      speechHandleRef.current = null;
+    }
+
+    const sessionId = ++activeMicSessionIdRef.current;
+    isMicActiveRef.current = true;
     setIsMicActive(true);
+    setCoreState('listening');
+    setActionBadge('');
 
     const listener = createSpeechListener({
-      continuous: settings.wakeWordEnabled,
-      onInterim: (interim) => setLiveTranscript(interim),
-      onFinal: (finalPhrase) => {
-        setLiveTranscript(finalPhrase);
-        const { matchedWakeWord } = stripWakeWord(finalPhrase, settings.wakeWord);
-        if (!settings.wakeWordEnabled || matchedWakeWord || coreState === 'listening') {
-          handleSubmitCommand(finalPhrase);
-        }
+      continuous: false,
+      onStart: () => {
+        if (sessionId !== activeMicSessionIdRef.current) return;
+        isMicActiveRef.current = true;
+        setIsMicActive(true);
+        setCoreState('listening');
       },
-      onError: () => {
+      onInterim: (interim) => {
+        if (sessionId !== activeMicSessionIdRef.current) return;
+        setLiveTranscript(interim);
+      },
+      onFinal: (finalPhrase) => {
+        if (sessionId !== activeMicSessionIdRef.current) return;
+        activeMicSessionIdRef.current++;
+        isMicActiveRef.current = false;
         setIsMicActive(false);
+        speechHandleRef.current = null;
+        listener.stop();
+        setLiveTranscript(finalPhrase);
+        handleSubmitCommandRef.current(finalPhrase);
+      },
+      onError: (err, errorCode) => {
+        if (sessionId !== activeMicSessionIdRef.current) return;
+        activeMicSessionIdRef.current++;
+        isMicActiveRef.current = false;
+        setIsMicActive(false);
+        speechHandleRef.current = null;
+        if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed' || errorCode === 'audio-capture' || errorCode === 'no-speech') {
+          keepConversationListeningRef.current = false;
+        }
+        if (errorCode === 'not-allowed' || errorCode === 'service-not-allowed') {
+          setBlockedPermission('microphone');
+        }
         setCoreState('sleeping');
+        setActionBadge(err);
       },
       onEnd: () => {
+        if (sessionId !== activeMicSessionIdRef.current) return;
+        isMicActiveRef.current = false;
         setIsMicActive(false);
+        speechHandleRef.current = null;
         setCoreState((prev) => (prev === 'listening' ? 'sleeping' : prev));
       },
     });
 
     speechHandleRef.current = listener;
     if (listener.supported) {
+      if (settings.activationSound) playActivationChime();
       listener.start();
+    } else {
+      activeMicSessionIdRef.current++;
+      keepConversationListeningRef.current = false;
+      isMicActiveRef.current = false;
+      setIsMicActive(false);
+      speechHandleRef.current = null;
+      setCoreState('sleeping');
+      setLatestResponse('Voice recognition is unavailable in this browser.');
+      setActionBadge('Open Settings → Permissions to test microphone support');
     }
-  }, [
-    settings.permissions.microphone,
-    settings.activationSound,
-    settings.wakeWordEnabled,
-    settings.wakeWord,
-    isMicActive,
-    coreState,
-    handleSubmitCommand,
-  ]);
+  }, [settings.permissions.microphone, settings.activationSound]);
 
-  const handleFormSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!commandInput.trim()) return;
-    handleSubmitCommand(commandInput.trim());
-    setCommandInput('');
-  };
+  useEffect(() => {
+    startVoiceSessionRef.current = startVoiceSession;
+  }, [startVoiceSession]);
+
+  const handleToggleMic = useCallback(() => {
+    if (!settings.permissions.microphone) {
+      setBlockedPermission('microphone');
+      setLatestResponse('Microphone permission is disabled in Settings, Sir.');
+      setActionBadge('Enable Microphone inside Settings → Permissions');
+      return;
+    }
+
+    if (isMicActiveRef.current) {
+      keepConversationListeningRef.current = false;
+      if (resumeTimerRef.current !== null) {
+        window.clearTimeout(resumeTimerRef.current);
+        resumeTimerRef.current = null;
+      }
+      activeMicSessionIdRef.current++;
+      speechHandleRef.current?.abort();
+      speechHandleRef.current = null;
+      isMicActiveRef.current = false;
+      setIsMicActive(false);
+      setCoreState('sleeping');
+      setActionBadge('Listening stopped');
+      return;
+    }
+
+    keepConversationListeningRef.current = true;
+    startVoiceSession();
+  }, [settings.permissions.microphone, startVoiceSession]);
 
   const handleExportBackup = () => {
     const data: PersistedSnapshot = {
@@ -485,7 +676,16 @@ export default function App() {
   const handleImportBackup = (jsonText: string) => {
     try {
       const parsed = JSON.parse(jsonText) as Partial<PersistedSnapshot>;
-      if (parsed.settings) setSettings({ ...DEFAULT_SETTINGS, ...parsed.settings });
+      if (parsed.settings) {
+        setSettings({
+          ...DEFAULT_SETTINGS,
+          ...parsed.settings,
+          permissions: {
+            ...DEFAULT_SETTINGS.permissions,
+            ...(parsed.settings.permissions || {}),
+          },
+        });
+      }
       if (parsed.contacts) setContacts(parsed.contacts);
       if (parsed.notes) setNotes(parsed.notes);
       if (parsed.tasks) setTasks(parsed.tasks);
@@ -504,41 +704,53 @@ export default function App() {
 
   const displayStatusText =
     coreState === 'sleeping' && !isOnline
-      ? 'Local Core'
-      : coreState.charAt(0).toUpperCase() + coreState.slice(1);
+      ? 'Offline'
+      : coreState === 'sleeping'
+        ? 'Ready'
+        : coreState.charAt(0).toUpperCase() + coreState.slice(1);
+
+  const showEdgeAura = coreState === 'listening' || coreState === 'speaking';
 
   return (
-    <div className="min-h-screen bg-[#02040a] text-slate-100 flex flex-col justify-between">
-      {/* Minimal Top Bar: Brand + Quiet Status on Left, Single Settings Button on Right */}
-      <header className="px-5 sm:px-8 h-16 flex items-center justify-between">
+    <div className="relative min-h-screen bg-[#040509] text-slate-100 flex flex-col justify-between overflow-hidden">
+      {/* Subtle Apple Intelligence / Siri edge glow while actively listening or speaking */}
+      {showEdgeAura && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300"
+          style={{
+            boxShadow: `inset 0 0 64px 4px ${palette.glow}`,
+          }}
+        />
+      )}
+
+      {/* Minimal Siri Top Bar */}
+      <header className="relative z-20 px-5 sm:px-8 h-16 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <span
-            className="font-display text-lg font-bold tracking-wide"
-            style={{ color: palette.accent }}
-          >
+          <span className="font-display text-lg font-semibold tracking-tight text-white whitespace-nowrap shrink-0">
             {settings.assistantName}
           </span>
-          <span className="text-xs font-mono-tabular text-slate-500">
-            {displayStatusText} · {isOnline ? 'Online' : 'Offline'}
+          <span className="text-xs text-slate-400 whitespace-nowrap shrink-0">
+            {displayStatusText} · {isOnline && settings.permissions.onlineAccess ? 'Online' : 'Local'}
           </span>
         </div>
 
         <button
           type="button"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => openSettingsAt('permissions')}
           aria-label="Open Settings"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-800/90 text-xs font-medium text-slate-300 hover:text-white hover:border-slate-700 transition-colors min-h-[40px]"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-white/10 bg-white/5 text-xs font-medium text-slate-200 hover:text-white hover:bg-white/10 transition-colors min-h-[44px] whitespace-nowrap shrink-0"
         >
           <Settings className="w-4 h-4" />
           <span>Settings</span>
         </button>
       </header>
 
-      {/* Center Stage: Full-Screen JARVIS AI Core + Minimal Voice Response */}
-      <main className="flex-1 flex flex-col items-center justify-center px-4 py-4">
+      {/* Center Stage: Apple Siri Fluid Orb + Clean Spoken Transcript & Reply */}
+      <main className="relative z-20 flex-1 flex flex-col items-center justify-center px-5 py-4">
         <YaduCoreCanvas
           coreState={coreState}
-          isOnline={isOnline}
+          isOnline={isOnline && settings.permissions.onlineAccess}
           palette={palette}
           assistantName={settings.assistantName}
           animationSpeed={settings.animationSpeed}
@@ -546,32 +758,68 @@ export default function App() {
           onCoreClick={handleToggleMic}
         />
 
-        <div className="mt-6 max-w-xl w-full text-center space-y-2.5 min-h-[84px]">
+        <div className="mt-6 max-w-lg w-full text-center space-y-2.5 min-h-[96px]">
           {liveTranscript && (
-            <p className="text-xs font-mono-tabular text-slate-400" data-testid="live-transcript">
+            <p className="text-sm text-slate-400" data-testid="live-transcript">
               &ldquo;{liveTranscript}&rdquo;
             </p>
           )}
 
           <p
-            className="text-base sm:text-lg font-medium text-slate-100 leading-relaxed"
+            className="text-base sm:text-lg font-medium text-white leading-relaxed"
+            style={{ textWrap: 'balance' }}
             data-testid="assistant-response"
           >
             {latestResponse}
           </p>
 
-          {actionBadge && (
-            <p className="text-xs font-mono-tabular" style={{ color: palette.accent }}>
+          {actionBadge && !pendingWebAction && (
+            <p className="text-xs font-medium" style={{ color: palette.accent }}>
               {actionBadge}
             </p>
+          )}
+
+          {blockedPermission && (
+            <div className="pt-2 flex items-center justify-center">
+              <button
+                type="button"
+                data-testid="open-permissions-button"
+                onClick={() => openSettingsAt('permissions')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold text-slate-950 transition-opacity hover:opacity-90 min-h-[44px]"
+                style={{ backgroundColor: palette.accent }}
+              >
+                <Shield className="w-4 h-4" />
+                <span>Customize Permissions</span>
+              </button>
+            </div>
+          )}
+
+          {pendingWebAction && (
+            <div className="pt-2 flex items-center justify-center">
+              <a
+                href={pendingWebAction.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="fallback-nav-link"
+                onClick={() => {
+                  setLatestResponse(`Opened ${pendingWebAction.label} (${pendingWebAction.url}), Sir.`);
+                  setActionBadge(`Opened ${pendingWebAction.label}`);
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold text-slate-950 transition-opacity hover:opacity-90 min-h-[44px]"
+                style={{ backgroundColor: palette.accent }}
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open {pendingWebAction.label}</span>
+              </a>
+            </div>
           )}
 
           {needsBinaryConfirmation && (
             <div className="pt-2 flex items-center justify-center gap-3">
               <button
                 type="button"
-                onClick={() => handleSubmitCommand('Yes')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-slate-950 min-h-[40px]"
+                onClick={() => handleSubmitCommand('Yes', { userInitiated: true })}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-semibold text-slate-950 min-h-[44px]"
                 style={{ backgroundColor: palette.accent }}
               >
                 <Check className="w-3.5 h-3.5" />
@@ -579,8 +827,8 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => handleSubmitCommand('No')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium border border-slate-700 text-slate-300 hover:text-white min-h-[40px]"
+                onClick={() => handleSubmitCommand('No', { userInitiated: true })}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-medium border border-white/15 bg-white/5 text-slate-200 hover:text-white min-h-[44px]"
               >
                 <X className="w-3.5 h-3.5" />
                 Cancel
@@ -590,47 +838,34 @@ export default function App() {
         </div>
       </main>
 
-      {/* Clean Minimal Bottom Voice / Command Bar */}
-      <footer className="px-4 sm:px-6 pb-6 pt-2">
-        <form
-          onSubmit={handleFormSubmit}
-          className="max-w-xl mx-auto flex items-center gap-2 rounded-2xl border border-slate-800/90 bg-[#080d18]/90 p-2"
+      {/* Pure Voice-First Bottom Control (No Chat Box) */}
+      <footer className="relative z-20 px-5 pb-7 pt-2 flex flex-col items-center gap-2">
+        <button
+          type="button"
+          onClick={handleToggleMic}
+          aria-label={isMicActive ? 'Stop listening' : 'Start listening'}
+          data-testid="siri-mic-button"
+          className="inline-flex items-center justify-center w-16 h-16 rounded-full text-white transition-transform duration-200 hover:scale-105 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+          style={{
+            background: isMicActive
+              ? 'linear-gradient(135deg, #f43f5e, #ec4899)'
+              : `linear-gradient(135deg, ${palette.accent}, ${palette.accentSecondary})`,
+            boxShadow: isMicActive
+              ? '0 0 28px rgba(244, 63, 94, 0.45)'
+              : `0 0 24px ${palette.glow}`,
+          }}
         >
-          <button
-            type="button"
-            onClick={handleToggleMic}
-            aria-label={isMicActive ? 'Stop listening' : 'Start listening'}
-            className="inline-flex items-center justify-center w-11 h-11 rounded-xl text-slate-950 transition-opacity hover:opacity-90 shrink-0"
-            style={{ backgroundColor: isMicActive ? '#f43f5e' : palette.accent }}
-          >
-            {isMicActive ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5" />}
-          </button>
-
-          <label htmlFor="yadu-voice-input" className="sr-only">
-            Speak or type command for YADU
-          </label>
-          <input
-            id="yadu-voice-input"
-            type="text"
-            value={commandInput}
-            onChange={(e) => setCommandInput(e.target.value)}
-            placeholder={`Say "${settings.wakeWord}" or speak a command...`}
-            className="flex-1 min-w-0 bg-transparent px-2 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none"
-          />
-
-          <button
-            type="submit"
-            aria-label="Send command"
-            className="inline-flex items-center justify-center w-11 h-11 rounded-xl border border-slate-800 text-slate-200 hover:text-white hover:border-slate-700 transition-colors shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
+          {isMicActive ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+        </button>
+        <span className="text-xs text-slate-400">
+          {isMicActive ? 'Listening… tap to stop' : 'Tap to speak'}
+        </span>
       </footer>
 
-      {/* Separate Settings Screen */}
+      {/* Separate Settings & Permissions Screen */}
       <SettingsModal
         open={settingsOpen}
+        initialSection={settingsInitialSection}
         onClose={() => setSettingsOpen(false)}
         settings={settings}
         palette={palette}
@@ -646,7 +881,12 @@ export default function App() {
         timers={timers}
         alarms={alarms}
         history={history}
-        onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+        onUpdateSettings={(patch) => {
+          setSettings((prev) => ({ ...prev, ...patch }));
+          if (patch.permissions && blockedPermission && patch.permissions[blockedPermission]) {
+            setBlockedPermission(null);
+          }
+        }}
         onToggleDevice={(key) => setDevice((prev) => ({ ...prev, [key]: !prev[key] }))}
         onChangeVolume={(vol) => setDevice((prev) => ({ ...prev, volume: vol }))}
         onAddContact={(name, phone) =>
@@ -691,7 +931,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setDeleteNoteTarget(null)}
-                className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-300"
+                className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-300 min-h-[40px]"
               >
                 Cancel
               </button>
@@ -701,7 +941,7 @@ export default function App() {
                   setNotes((prev) => prev.filter((n) => n.id !== deleteNoteTarget.id));
                   setDeleteNoteTarget(null);
                 }}
-                className="px-3 py-1.5 rounded-lg text-xs bg-rose-600 text-white"
+                className="px-3 py-1.5 rounded-lg text-xs bg-rose-600 text-white min-h-[40px]"
               >
                 Confirm Delete
               </button>
@@ -723,7 +963,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setConfirmClearAll(false)}
-                className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-300"
+                className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-300 min-h-[40px]"
               >
                 Cancel
               </button>
@@ -741,10 +981,11 @@ export default function App() {
                   setRoutines(DEFAULT_ROUTINES);
                   setHistory([]);
                   setPendingFlow(null);
+                  setBlockedPermission(null);
                   setConfirmClearAll(false);
                   setLatestResponse('Local memory cleared, Sir.');
                 }}
-                className="px-3 py-1.5 rounded-lg text-xs bg-rose-600 text-white"
+                className="px-3 py-1.5 rounded-lg text-xs bg-rose-600 text-white min-h-[40px]"
               >
                 Confirm Clear
               </button>

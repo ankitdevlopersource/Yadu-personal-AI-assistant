@@ -12,40 +12,47 @@ import type {
 } from './types';
 
 export const THEME_PALETTES: Record<Exclude<ThemeId, 'custom'>, ThemePalette> = {
+  'siri-prism': {
+    id: 'siri-prism',
+    name: 'Apple Siri Prism',
+    accent: '#60a5fa',
+    accentSecondary: '#c084fc',
+    glow: 'rgba(168, 85, 247, 0.42)',
+  },
   'classic-jarvis': {
     id: 'classic-jarvis',
-    name: 'Classic JARVIS Blue',
+    name: 'Ocean Blue',
     accent: '#00d2ff',
     accentSecondary: '#2563eb',
     glow: 'rgba(0, 210, 255, 0.35)',
   },
   'neon-cyan': {
     id: 'neon-cyan',
-    name: 'Neon Cyan',
+    name: 'Aqua Cyan',
     accent: '#22d3ee',
     accentSecondary: '#06b6d4',
     glow: 'rgba(34, 211, 238, 0.38)',
   },
   'purple-ai': {
     id: 'purple-ai',
-    name: 'Purple AI',
+    name: 'Orchid Violet',
     accent: '#a855f7',
-    accentSecondary: '#6366f1',
+    accentSecondary: '#ec4899',
     glow: 'rgba(168, 85, 247, 0.35)',
   },
   'red-iron': {
     id: 'red-iron',
-    name: 'Red Iron Core',
-    accent: '#f43f5e',
+    name: 'Sunset Coral',
+    accent: '#fb7185',
     accentSecondary: '#f97316',
-    glow: 'rgba(244, 63, 94, 0.35)',
+    glow: 'rgba(251, 113, 133, 0.35)',
   },
   'green-matrix': {
     id: 'green-matrix',
-    name: 'Green Matrix',
-    accent: '#10b981',
-    accentSecondary: '#059669',
-    glow: 'rgba(16, 185, 129, 0.35)',
+    name: 'Mint Aurora',
+    accent: '#34d399',
+    accentSecondary: '#06b6d4',
+    glow: 'rgba(52, 211, 153, 0.35)',
   },
 };
 
@@ -53,13 +60,13 @@ export function resolveThemePalette(settings: YaduSettings): ThemePalette {
   if (settings.themeId === 'custom') {
     return {
       id: 'custom',
-      name: 'Custom Theme',
-      accent: settings.customAccent || '#00d2ff',
-      accentSecondary: settings.customSecondary || '#2563eb',
-      glow: `${settings.customAccent || '#00d2ff'}55`,
+      name: 'Custom Colors',
+      accent: settings.customAccent || '#60a5fa',
+      accentSecondary: settings.customSecondary || '#c084fc',
+      glow: `${settings.customAccent || '#60a5fa'}55`,
     };
   }
-  return THEME_PALETTES[settings.themeId] || THEME_PALETTES['classic-jarvis'];
+  return THEME_PALETTES[settings.themeId] || THEME_PALETTES['siri-prism'];
 }
 
 export const OFFLINE_MODELS: OfflineModelOption[] = [
@@ -107,6 +114,7 @@ export const DEFAULT_CONTACTS: ContactItem[] = [
 ];
 
 export const DEFAULT_SETTINGS: YaduSettings = {
+  uiStyleVersion: 2,
   assistantName: 'YADU',
   wakeWord: 'Yadu',
   wakeWordEnabled: true,
@@ -118,9 +126,9 @@ export const DEFAULT_SETTINGS: YaduSettings = {
   personality: 'respectful',
   responseLength: 'balanced',
   darkMode: true,
-  themeId: 'classic-jarvis',
-  customAccent: '#00d2ff',
-  customSecondary: '#2563eb',
+  themeId: 'siri-prism',
+  customAccent: '#60a5fa',
+  customSecondary: '#c084fc',
   animationSpeed: 1.0,
   soundEffects: true,
   activationSound: true,
@@ -132,8 +140,12 @@ export const DEFAULT_SETTINGS: YaduSettings = {
   privacyNoCloudAudio: true,
   permissions: {
     microphone: true,
+    autoFollowUp: true,
+    appLaunch: true,
+    onlineAccess: true,
     contacts: true,
     phoneCall: true,
+    whatsapp: true,
     notifications: true,
   },
 };

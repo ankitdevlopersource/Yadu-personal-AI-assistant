@@ -1,4 +1,4 @@
-// Local Web Audio synthesizer (futuristic activation chimes, timer alerts, ambient tone)
+// Local Web Audio synthesizer (activation chimes, timer alerts, ambient tone)
 // and browser Web Speech API (SpeechRecognition + SpeechSynthesis) wrapper.
 // Zero cloud AI APIs used anywhere.
 
@@ -147,7 +147,6 @@ export function speakLocally(
     options.onStart?.();
     window.speechSynthesis.speak(utterance);
 
-    // Failsafe timeout in case headless browser never fires onend
     setTimeout(finish, Math.min(6000, Math.max(1500, text.length * 55)));
   } catch {
     options.onStart?.();
@@ -155,10 +154,19 @@ export function speakLocally(
   }
 }
 
+export function cancelSpeechSynthesis(): void {
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {}
+  }
+}
+
 export interface SpeechRecognitionHandle {
   supported: boolean;
   start: () => void;
   stop: () => void;
+  abort: () => void;
 }
 
 interface SpeechRecognitionEventLike {
@@ -173,22 +181,25 @@ interface SpeechRecognitionInstanceLike {
   continuous: boolean;
   interimResults: boolean;
   lang: string;
+  onstart: (() => void) | null;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
   onerror: ((ev: { error: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
+  abort?: () => void;
 }
 
 export function createSpeechListener(callbacks: {
   continuous: boolean;
+  onStart?: () => void;
   onInterim: (text: string) => void;
   onFinal: (text: string) => void;
-  onError: (msg: string) => void;
+  onError: (msg: string, errorCode?: string) => void;
   onEnd: () => void;
 }): SpeechRecognitionHandle {
   if (typeof window === 'undefined') {
-    return { supported: false, start: () => {}, stop: () => {} };
+    return { supported: false, start: () => {}, stop: () => {}, abort: () => {} };
   }
 
   const w = window as unknown as {
@@ -197,13 +208,22 @@ export function createSpeechListener(callbacks: {
   };
   const RecCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
   if (!RecCtor) {
-    return { supported: false, start: () => {}, stop: () => {} };
+    return { supported: false, start: () => {}, stop: () => {}, abort: () => {} };
   }
 
   const recognition = new RecCtor();
-  recognition.continuous = callbacks.continuous;
+  recognition.continuous = false;
   recognition.interimResults = true;
   recognition.lang = 'en-IN';
+
+  let started = false;
+  let stoppedByUser = false;
+  let emittedFinal = false;
+  let latestInterim = '';
+
+  recognition.onstart = () => {
+    callbacks.onStart?.();
+  };
 
   recognition.onresult = (event) => {
     let interim = '';
@@ -216,28 +236,82 @@ export function createSpeechListener(callbacks: {
         interim += phrase;
       }
     }
-    if (interim.trim()) callbacks.onInterim(interim.trim());
-    if (finalChunk.trim()) callbacks.onFinal(finalChunk.trim());
-  };
-
-  recognition.onerror = (ev) => {
-    if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-      callbacks.onError(ev.error);
+    if (interim.trim()) {
+      latestInterim = interim.trim();
+      callbacks.onInterim(latestInterim);
+    }
+    if (finalChunk.trim()) {
+      emittedFinal = true;
+      latestInterim = '';
+      callbacks.onFinal(finalChunk.trim());
     }
   };
 
-  recognition.onend = () => callbacks.onEnd();
+  recognition.onerror = (ev) => {
+    started = false;
+    if (ev.error === 'aborted' && stoppedByUser) return;
+    if (ev.error === 'no-speech' && latestInterim.trim() && !emittedFinal) {
+      emittedFinal = true;
+      const recovered = latestInterim.trim();
+      latestInterim = '';
+      callbacks.onFinal(recovered);
+      return;
+    }
+    const friendly =
+      ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
+        ? 'Microphone permission denied in Chrome.'
+        : ev.error === 'audio-capture'
+          ? 'Microphone hardware is busy or unavailable.'
+          : ev.error === 'no-speech'
+            ? 'No speech detected. Tap the mic and speak clearly.'
+            : `Speech recognition error: ${ev.error}`;
+    callbacks.onError(friendly, ev.error);
+  };
+
+  recognition.onend = () => {
+    started = false;
+    if (!emittedFinal && latestInterim.trim() && !stoppedByUser) {
+      emittedFinal = true;
+      const recovered = latestInterim.trim();
+      latestInterim = '';
+      callbacks.onFinal(recovered);
+    }
+    callbacks.onEnd();
+  };
 
   return {
     supported: true,
     start: () => {
+      if (started) return;
+      cancelSpeechSynthesis();
+      started = true;
+      stoppedByUser = false;
+      emittedFinal = false;
+      latestInterim = '';
       try {
         recognition.start();
-      } catch {}
+      } catch (err) {
+        started = false;
+        callbacks.onError(err instanceof Error ? err.message : 'Unable to start speech recognition.', 'start-failed');
+      }
     },
     stop: () => {
+      stoppedByUser = true;
+      if (!started) return;
+      started = false;
       try {
         recognition.stop();
+      } catch {}
+    },
+    abort: () => {
+      stoppedByUser = true;
+      started = false;
+      try {
+        if (recognition.abort) {
+          recognition.abort();
+        } else {
+          recognition.stop();
+        }
       } catch {}
     },
   };
