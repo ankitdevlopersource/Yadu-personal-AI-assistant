@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 
 /**
  * Supported WhatsApp voice integration.
@@ -20,7 +21,12 @@ class WhatsAppController(private val context: Context) {
         val packages = listOf("com.whatsapp", "com.whatsapp.w4b")
         return packages.firstOrNull { pkg ->
             try {
-                context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.packageManager.getPackageInfo(pkg, 0)
+                }
                 true
             } catch (_: Exception) {
                 false

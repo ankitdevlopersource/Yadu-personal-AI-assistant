@@ -1,4 +1,11 @@
 -keep class com.ankityadav.yadu.** { *; }
 -keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { *; }
 -keep class ai.onnxruntime.** { *; }
 -dontwarn org.vosk.**
+-dontwarn com.sun.jna.**
+-dontwarn ai.onnxruntime.**
+-dontwarn java.beans.**
+-dontwarn java.lang.ClassValue
+-dontwarn java.awt.**

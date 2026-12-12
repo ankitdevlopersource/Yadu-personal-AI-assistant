@@ -1,4 +1,3 @@
-
 package com.ankityadav.yadu.devicecontrol
 
 import android.content.Context
@@ -14,7 +13,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 
 /**
- * Official Android device & installed application controller.
+ * Permitted Android phone operations controller.
  * Checks app availability via PackageManager and opens system intents safely.
  */
 class PhoneControlManager(private val context: Context) {
@@ -22,7 +21,8 @@ class PhoneControlManager(private val context: Context) {
     fun setFlashlight(enable: Boolean): Boolean {
         return try {
             val camManager =
-                context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+                context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                    ?: return false
 
             val cameraId = camManager.cameraIdList.firstOrNull { id ->
                 camManager.getCameraCharacteristics(id)
@@ -38,7 +38,8 @@ class PhoneControlManager(private val context: Context) {
 
     fun adjustVolume(raise: Boolean): Int {
         val audio =
-            context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return 0
 
         val direction = if (raise) {
             AudioManager.ADJUST_RAISE
@@ -57,7 +58,8 @@ class PhoneControlManager(private val context: Context) {
 
     fun getBatteryPercentage(): Int {
         val bm =
-            context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                ?: return -1
 
         return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
     }
@@ -176,6 +178,9 @@ class PhoneControlManager(private val context: Context) {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 
-        context.startActivity(intent)
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+        }
     }
 }

@@ -21,14 +21,27 @@ android {
         }
     }
 
+    val resolvedKeystore = System.getenv("YADU_KEYSTORE_PATH")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { path ->
+            file(path).takeIf { it.exists() } ?: rootProject.file(path).takeIf { it.exists() }
+        }
+    val keystorePassword = System.getenv("YADU_KEYSTORE_PASSWORD") ?: ""
+    val keyAliasValue = System.getenv("YADU_KEY_ALIAS") ?: ""
+    val keyPasswordValue = System.getenv("YADU_KEY_PASSWORD") ?: ""
+    val hasValidReleaseSigning = resolvedKeystore != null &&
+        keystorePassword.isNotEmpty() &&
+        keyAliasValue.isNotEmpty() &&
+        keyPasswordValue.isNotEmpty()
+
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("YADU_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
-                storeFile = file(keystorePath)
-                storePassword = System.getenv("YADU_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("YADU_KEY_ALIAS") ?: ""
-                keyPassword = System.getenv("YADU_KEY_PASSWORD") ?: ""
+            if (hasValidReleaseSigning) {
+                storeFile = resolvedKeystore
+                storePassword = keystorePassword
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
             }
         }
     }
@@ -45,8 +58,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            val keystorePath = System.getenv("YADU_KEYSTORE_PATH")
-            if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+            if (hasValidReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
@@ -88,4 +100,5 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

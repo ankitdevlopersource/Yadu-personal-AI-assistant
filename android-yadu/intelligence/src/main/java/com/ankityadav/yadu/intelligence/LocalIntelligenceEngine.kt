@@ -58,7 +58,7 @@ class LocalIntelligenceEngine(
                     callingManager.placeCallOrOpenDialer(flow.phone)
                     val msg = "Calling ${flow.contactName}."
                     return BrainResult("call_execute", msg, msg)
-                } else if (lower.startsWith("no") || lower.startsWith("nahi")) {
+                } else if (lower.startsWith("no") || lower.startsWith("nahi") || lower.contains("cancel") || lower.contains("ruko")) {
                     pendingFlow = null
                     return BrainResult("cancelled", "Call cancelled, Sir.", "Call cancelled, Sir.")
                 }
@@ -71,13 +71,16 @@ class LocalIntelligenceEngine(
             is PendingFlow.WhatsAppConfirmSend -> {
                 if (lower.startsWith("yes") || lower.startsWith("haan") || lower.contains("send")) {
                     pendingFlow = null
-                    val opened = whatsAppController.openChatWithPreparedMessage(flow.contact.phone, flow.message)
+                    val opened = whatsAppController.openChatWithPreparedMessage(flow.contact.phoneNumber, flow.message)
                     val msg = if (opened) {
                         "WhatsApp opened with your prepared message for ${flow.contact.displayName}, Sir. Please tap Send in WhatsApp."
                     } else {
                         "Could not open WhatsApp, Sir."
                     }
                     return BrainResult("whatsapp_prepared", msg, msg)
+                } else if (lower.startsWith("no") || lower.startsWith("nahi") || lower.contains("cancel") || lower.contains("ruko")) {
+                    pendingFlow = null
+                    return BrainResult("cancelled", "WhatsApp message cancelled, Sir.", "WhatsApp message cancelled, Sir.")
                 }
             }
             null -> Unit
@@ -141,7 +144,7 @@ class LocalIntelligenceEngine(
                 return BrainResult("no_contact", "Contact not found, Sir.", "Contact not found, Sir.")
             }
             val contact = matches.first()
-            pendingFlow = PendingFlow.CallConfirm(contact.displayName, contact.phone)
+            pendingFlow = PendingFlow.CallConfirm(contact.displayName, contact.phoneNumber)
             val msg = "Sir, kya main ${contact.displayName} ko call kar doon?"
             return BrainResult("call_confirm", msg, msg, requiresConfirmation = true)
         }

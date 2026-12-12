@@ -45,7 +45,7 @@ class YaduForegroundService : Service() {
         }
 
         val notification = buildPersistentNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
             startForeground(NOTIF_ID, notification)
@@ -56,6 +56,11 @@ class YaduForegroundService : Service() {
     }
 
     private fun startAudioLoop() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         if (running.getAndSet(true)) return
         workerThread = Thread {
             val sampleRate = 16000
@@ -119,7 +124,7 @@ class YaduForegroundService : Service() {
             ).apply {
                 description = "Persistent indicator while YADU listens locally for its wake word."
             }
-            getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }
     }
 

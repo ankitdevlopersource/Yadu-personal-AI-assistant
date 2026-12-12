@@ -31,7 +31,8 @@ class CallingManager(private val context: Context) {
             PackageManager.PERMISSION_GRANTED
 
     fun isSimReady(): Boolean {
-        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+        val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            ?: return false
         return tm.simState == TelephonyManager.SIM_STATE_READY
     }
 
@@ -56,13 +57,15 @@ class CallingManager(private val context: Context) {
             val idIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
             val nameIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
             val numIdx = it.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+            if (nameIdx < 0 || numIdx < 0) return emptyList()
             val seen = mutableSetOf<String>()
             while (it.moveToNext() && results.size < 10) {
                 val name = it.getString(nameIdx) ?: continue
                 val number = it.getString(numIdx)?.replace("\\s+".toRegex(), "") ?: continue
+                val contactId = if (idIdx >= 0) it.getString(idIdx) ?: "" else ""
                 val key = "$name|$number"
                 if (seen.add(key)) {
-                    results.add(ContactMatch(it.getString(idIdx) ?: "", name, number))
+                    results.add(ContactMatch(contactId, name, number))
                 }
             }
         }
@@ -71,13 +74,17 @@ class CallingManager(private val context: Context) {
 
     fun placeCallOrOpenDialer(phoneNumber: String): Boolean {
         val uri = Uri.parse("tel:${Uri.encode(phoneNumber)}")
-        return if (hasCallPhonePermission() && isSimReady()) {
-            val intent = Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            true
-        } else {
-            val intent = Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+        return try {
+            if (hasCallPhonePermission() && isSimReady()) {
+                val intent = Intent(Intent.ACTION_CALL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                true
+            } else {
+                val intent = Intent(Intent.ACTION_DIAL, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+                false
+            }
+        } catch (_: Exception) {
             false
         }
     }
