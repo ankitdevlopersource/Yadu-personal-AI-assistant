@@ -21,4 +21,6 @@ dependencies {
     implementation(project(":whatsapp"))
     implementation(project(":online"))
     implementation(project(":automation"))
+    implementation(project(":memory"))
+    testImplementation("junit:junit:4.13.2")
 }

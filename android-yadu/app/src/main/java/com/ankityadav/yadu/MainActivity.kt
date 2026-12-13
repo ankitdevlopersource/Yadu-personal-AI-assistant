@@ -36,6 +36,12 @@ class MainActivity : ComponentActivity() {
         viewModel.onSystemSpeechDialogResult(matches?.firstOrNull())
     }
 
+    private val pickContactLauncher = registerForActivityResult(
+        ActivityResultContracts.PickContact()
+    ) { contactUri ->
+        viewModel.onSystemContactPicked(contactUri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -48,6 +54,9 @@ class MainActivity : ComponentActivity() {
                     viewModel.events.collect { event ->
                         when (event) {
                             YaduUiEvent.RequestPermissions -> requestPermissions()
+                            YaduUiEvent.LaunchContactPicker -> {
+                                runCatching { pickContactLauncher.launch(null) }
+                            }
                             is YaduUiEvent.ToggleForegroundService -> {
                                 if (event.enable) startVoiceForegroundService()
                                 else stopVoiceForegroundService()
@@ -72,7 +81,33 @@ class MainActivity : ComponentActivity() {
                 onToggleActivationSound = { enable -> viewModel.toggleActivationSound(enable) },
                 onUpdateSpeechRate = { rate -> viewModel.updateSpeechRate(rate) },
                 onUpdateLanguage = { code -> viewModel.updateLanguage(code) },
-                onUpdateTheme = { themeId -> viewModel.updateTheme(themeId) }
+                onUpdateTheme = { themeId -> viewModel.updateTheme(themeId) },
+                onAddTrustedContact = { n, nick, p -> viewModel.addTrustedContact(n, nick, p) },
+                onPickSystemContact = { viewModel.requestSystemContactPicker() },
+                onToggleTrustedContact = { id, en -> viewModel.toggleTrustedContact(id, en) },
+                onDeleteTrustedContact = { id -> viewModel.deleteTrustedContact(id) },
+                onUpsertAlarm = { h, m, lbl, cat, msg, rep, days, sn ->
+                    viewModel.upsertAlarm(h, m, lbl, cat, msg, rep, days, sn)
+                },
+                onToggleAlarm = { id, en -> viewModel.toggleAlarm(id, en) },
+                onDeleteAlarm = { id -> viewModel.deleteAlarm(id) },
+                onSavePersonality = { n, w, g, p, t, l, wm, sm ->
+                    viewModel.savePersonality(n, w, g, p, t, l, wm, sm)
+                },
+                onPreviewVoice = { viewModel.previewVoice() },
+                onToggleMemory = { en, app -> viewModel.toggleMemory(en, app) },
+                onSaveProfile = { prof -> viewModel.saveUserProfile(prof) },
+                onInstallOwnerPreset = { viewModel.installOwnerPreset() },
+                onResetFreshProfile = { viewModel.resetFreshProfile() },
+                onApprovePendingMemory = { id -> viewModel.approvePendingMemory(id) },
+                onRejectPendingMemory = { id -> viewModel.rejectPendingMemory(id) },
+                onDeleteMemory = { id -> viewModel.deleteMemory(id) },
+                onClearAllPersonalData = { viewModel.clearAllPersonalData() },
+                onDownloadModel = { id -> viewModel.downloadModel(id) },
+                onSelectModel = { id -> viewModel.selectModel(id) },
+                onDeleteModel = { id -> viewModel.deleteModel(id) },
+                onToggleOfflineOnly = { en -> viewModel.toggleOfflineOnly(en) },
+                onTriggerRoutine = { cmd -> viewModel.submitCommand(cmd) }
             )
         }
     }

@@ -24,12 +24,17 @@ enum class YaduThemeId {
 }
 
 object DeveloperIdentity {
+    const val APP_NAME = "YADU AI"
+    const val ASSISTANT_NAME = "Yadu"
+    const val ROLE = "Founder & Lead Developer"
+    const val CATEGORY = "Personal AI Voice Assistant"
+    const val STACK = "Local-First AI · Open-Weight Models · Android"
     const val DEVELOPER_NAME = "Ankit Yadav"
     const val ORIGIN = "Nawada district, Bihar, India"
     const val REPLY_HINDI =
         "Mujhe Ankit Yadav ne develop kiya hai. Woh ek smart aur genius developer hain, jo Bihar ke Nawada district se hain."
     const val REPLY_ENGLISH =
-        "I was developed by Ankit Yadav, a smart and talented developer from Nawada district, Bihar, India."
+        "I was developed by Ankit Yadav, a developer from Nawada district, Bihar, India."
 }
 
 data class YaduPermissions(
@@ -44,18 +49,27 @@ data class YaduPermissions(
 )
 
 data class YaduSettings(
-    val assistantName: String = "YADU",
-    val wakeWord: String = "Yadu",
+    val assistantName: String = "Yadu",
+    val wakeWord: String = "Hey Yadu",
     val wakeWordEnabled: Boolean = true,
     val wakeWordSensitivity: Float = 0.75f,
+    val voiceStyle: String = "natural", // natural, warm, crisp
+    val preferredGreeting: String = "Yes, I am listening.",
     val speechRate: Float = 1.0f,
     val speechPitch: Float = 1.0f,
     val languageCode: String = "auto",
+    val personalityTone: String = "friendly", // friendly, formal, respectful, concise
+    val responseLength: String = "balanced", // brief, balanced, detailed
     val themeId: YaduThemeId = YaduThemeId.SIRI_PRISM,
     val backgroundListening: Boolean = false,
     val activationSoundEnabled: Boolean = true,
     val memoryEnabled: Boolean = true,
+    val memoryApprovalRequired: Boolean = true,
+    val offlineOnlyMode: Boolean = false,
     val selectedModelId: String = "yadu-rule-core",
+    val customWakeupMessage: String = "Good morning! Uth jaao, naya din aur aaj ke goals aapka wait kar rahe hain.",
+    val customSleepMessage: String = "Time to rest. Screen band karo aur achi neend lo.",
+    val customReminderMessage: String = "Focus block ka time ho gaya hai.",
     val permissions: YaduPermissions = YaduPermissions()
 )
 

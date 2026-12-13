@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +32,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -39,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,6 +63,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ankityadav.yadu.core.AssistantMode
+import com.ankityadav.yadu.core.DeveloperIdentity
 import com.ankityadav.yadu.core.YaduPermissions
 import com.ankityadav.yadu.core.YaduSettings
 import com.ankityadav.yadu.core.YaduThemeId
@@ -66,12 +71,70 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+data class TrustedContactUi(
+    val id: String,
+    val name: String,
+    val nickname: String,
+    val phone: String,
+    val enabled: Boolean
+)
+
+data class PersonalAlarmUi(
+    val id: String,
+    val hour: Int,
+    val minute: Int,
+    val label: String,
+    val category: String,
+    val daysCsv: String,
+    val repeatDaily: Boolean,
+    val customVoiceMessage: String,
+    val snoozeMinutes: Int,
+    val enabled: Boolean
+)
+
+data class PersonalMemoryUi(
+    val id: String,
+    val category: String,
+    val key: String,
+    val content: String,
+    val confidence: Float
+)
+
+data class PendingMemoryUi(
+    val id: String,
+    val category: String,
+    val content: String,
+    val reason: String
+)
+
+data class UserProfileUi(
+    val name: String = "",
+    val role: String = "",
+    val skillsCsv: String = "",
+    val projectsCsv: String = "",
+    val preferredStyle: String = "Practical step-by-step",
+    val isOwnerPreset: Boolean = false
+)
+
+data class LocalModelUi(
+    val id: String,
+    val displayName: String,
+    val quantization: String,
+    val sizeMb: Int,
+    val minRamMb: Int,
+    val compatible: Boolean,
+    val installed: Boolean,
+    val compatibilityNote: String,
+    val description: String
+)
+
 data class YaduUiState(
     val mode: AssistantMode = AssistantMode.SLEEPING,
     val isOnline: Boolean = true,
     val micPermissionGranted: Boolean = false,
     val contactsPermissionGranted: Boolean = false,
     val callPermissionGranted: Boolean = false,
+    val exactAlarmAllowed: Boolean = true,
     val speechAvailable: Boolean = true,
     val rmsLevel: Float = 0.2f,
     val recognizedText: String = "",
@@ -81,7 +144,16 @@ data class YaduUiState(
     val hasError: Boolean = false,
     val requiresConfirmation: Boolean = false,
     val blockedPermission: String? = null,
-    val settings: YaduSettings = YaduSettings()
+    val settings: YaduSettings = YaduSettings(),
+    val trustedContacts: List<TrustedContactUi> = emptyList(),
+    val alarms: List<PersonalAlarmUi> = emptyList(),
+    val memories: List<PersonalMemoryUi> = emptyList(),
+    val pendingMemories: List<PendingMemoryUi> = emptyList(),
+    val userProfile: UserProfileUi = UserProfileUi(),
+    val localModels: List<LocalModelUi> = emptyList(),
+    val modelDownloadProgress: Int? = null,
+    val modelStatusMessage: String = "",
+    val llamaNativeReady: Boolean = false
 )
 
 @Composable
@@ -96,7 +168,29 @@ fun YaduMainScreen(
     onToggleActivationSound: (Boolean) -> Unit,
     onUpdateSpeechRate: (Float) -> Unit,
     onUpdateLanguage: (String) -> Unit,
-    onUpdateTheme: (YaduThemeId) -> Unit
+    onUpdateTheme: (YaduThemeId) -> Unit,
+    onAddTrustedContact: (name: String, nickname: String, phone: String) -> Unit = { _, _, _ -> },
+    onPickSystemContact: () -> Unit = {},
+    onToggleTrustedContact: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onDeleteTrustedContact: (id: String) -> Unit = {},
+    onUpsertAlarm: (hour: Int, minute: Int, label: String, category: String, voiceMsg: String, repeatDaily: Boolean, daysCsv: String, snoozeMins: Int) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onToggleAlarm: (id: String, enabled: Boolean) -> Unit = { _, _ -> },
+    onDeleteAlarm: (id: String) -> Unit = {},
+    onSavePersonality: (name: String, wakeWord: String, greeting: String, pitch: Float, tone: String, length: String, wakeupMsg: String, sleepMsg: String) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onPreviewVoice: () -> Unit = {},
+    onToggleMemory: (enabled: Boolean, approvalRequired: Boolean) -> Unit = { _, _ -> },
+    onSaveProfile: (UserProfileUi) -> Unit = {},
+    onInstallOwnerPreset: () -> Unit = {},
+    onResetFreshProfile: () -> Unit = {},
+    onApprovePendingMemory: (id: String) -> Unit = {},
+    onRejectPendingMemory: (id: String) -> Unit = {},
+    onDeleteMemory: (id: String) -> Unit = {},
+    onClearAllPersonalData: () -> Unit = {},
+    onDownloadModel: (id: String) -> Unit = {},
+    onSelectModel: (id: String) -> Unit = {},
+    onDeleteModel: (id: String) -> Unit = {},
+    onToggleOfflineOnly: (Boolean) -> Unit = {},
+    onTriggerRoutine: (String) -> Unit = {}
 ) {
     val settings = uiState.settings
     val mode = uiState.mode
@@ -143,7 +237,29 @@ fun YaduMainScreen(
                 onToggleActivationSound = onToggleActivationSound,
                 onUpdateSpeechRate = onUpdateSpeechRate,
                 onUpdateLanguage = onUpdateLanguage,
-                onUpdateTheme = onUpdateTheme
+                onUpdateTheme = onUpdateTheme,
+                onAddTrustedContact = onAddTrustedContact,
+                onPickSystemContact = onPickSystemContact,
+                onToggleTrustedContact = onToggleTrustedContact,
+                onDeleteTrustedContact = onDeleteTrustedContact,
+                onUpsertAlarm = onUpsertAlarm,
+                onToggleAlarm = onToggleAlarm,
+                onDeleteAlarm = onDeleteAlarm,
+                onSavePersonality = onSavePersonality,
+                onPreviewVoice = onPreviewVoice,
+                onToggleMemory = onToggleMemory,
+                onSaveProfile = onSaveProfile,
+                onInstallOwnerPreset = onInstallOwnerPreset,
+                onResetFreshProfile = onResetFreshProfile,
+                onApprovePendingMemory = onApprovePendingMemory,
+                onRejectPendingMemory = onRejectPendingMemory,
+                onDeleteMemory = onDeleteMemory,
+                onClearAllPersonalData = onClearAllPersonalData,
+                onDownloadModel = onDownloadModel,
+                onSelectModel = onSelectModel,
+                onDeleteModel = onDeleteModel,
+                onToggleOfflineOnly = onToggleOfflineOnly,
+                onTriggerRoutine = onTriggerRoutine
             )
             return@MaterialTheme
         }
@@ -157,7 +273,6 @@ fun YaduMainScreen(
                 .fillMaxSize()
                 .background(Color(0xFF03040A))
         ) {
-            // Subtle Apple Intelligence screen-edge aura during listening / speaking
             if (isActiveEdge) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val glowWidth = 28f
@@ -200,7 +315,6 @@ fun YaduMainScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Top minimal Siri bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -221,7 +335,7 @@ fun YaduMainScreen(
                             AssistantMode.PROCESSING -> "Thinking"
                             AssistantMode.SPEAKING -> "Speaking"
                             AssistantMode.OFFLINE -> "Local"
-                            AssistantMode.SLEEPING -> if (uiState.isOnline && settings.permissions.onlineAccess) "Ready · Online" else "Ready · Local"
+                            AssistantMode.SLEEPING -> if (uiState.isOnline && settings.permissions.onlineAccess && !settings.offlineOnlyMode) "Ready · Online" else "Ready · Local"
                         }
                         Text(
                             text = modeLabel,
@@ -242,7 +356,6 @@ fun YaduMainScreen(
                     }
                 }
 
-                // Center Apple Siri Luminous Fluid Orb + Transcript & Reply
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth()
@@ -332,7 +445,6 @@ fun YaduMainScreen(
                     }
                 }
 
-                // Pure Voice-First Siri Footer (No Chat Input Bar)
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -415,7 +527,6 @@ private fun SiriPrismOrbCanvas(
         val cPink = if (useRainbowPrism) Color(0xFFFB7185) else accentSecondary.copy(alpha = 0.85f)
         val cIndigo = if (useRainbowPrism) Color(0xFF6366F1) else accent.copy(alpha = 0.85f)
 
-        // Outer ambient atmospheric halo
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -430,7 +541,6 @@ private fun SiriPrismOrbCanvas(
             center = center
         )
 
-        // Deep obsidian glass core
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0xFF0E162B), Color(0xFF040711)),
@@ -441,7 +551,6 @@ private fun SiriPrismOrbCanvas(
             center = center
         )
 
-        // Multi-lobe iridescent fluid blobs (Apple Siri prism effect)
         val lobes = listOf(
             Triple(0f, cCyan, 0.30f),
             Triple(2.094f, cViolet, 0.34f),
@@ -471,7 +580,6 @@ private fun SiriPrismOrbCanvas(
             )
         }
 
-        // Flowing internal Siri voice wave ribbons when active
         if (mode == AssistantMode.LISTENING || mode == AssistantMode.SPEAKING || mode == AssistantMode.PROCESSING) {
             val ribbonColors = listOf(cCyan.copy(alpha = 0.9f), cViolet.copy(alpha = 0.85f), cPink.copy(alpha = 0.78f))
             ribbonColors.forEachIndexed { idx, color ->
@@ -504,7 +612,6 @@ private fun SiriPrismOrbCanvas(
             }
         }
 
-        // Subtle glass rim + upper specular crescent
         drawCircle(
             brush = Brush.linearGradient(
                 colors = listOf(
@@ -543,10 +650,69 @@ private fun YaduSettingsScreen(
     onToggleActivationSound: (Boolean) -> Unit,
     onUpdateSpeechRate: (Float) -> Unit,
     onUpdateLanguage: (String) -> Unit,
-    onUpdateTheme: (YaduThemeId) -> Unit
+    onUpdateTheme: (YaduThemeId) -> Unit,
+    onAddTrustedContact: (name: String, nickname: String, phone: String) -> Unit,
+    onPickSystemContact: () -> Unit,
+    onToggleTrustedContact: (id: String, enabled: Boolean) -> Unit,
+    onDeleteTrustedContact: (id: String) -> Unit,
+    onUpsertAlarm: (hour: Int, minute: Int, label: String, category: String, voiceMsg: String, repeatDaily: Boolean, daysCsv: String, snoozeMins: Int) -> Unit,
+    onToggleAlarm: (id: String, enabled: Boolean) -> Unit,
+    onDeleteAlarm: (id: String) -> Unit,
+    onSavePersonality: (name: String, wakeWord: String, greeting: String, pitch: Float, tone: String, length: String, wakeupMsg: String, sleepMsg: String) -> Unit,
+    onPreviewVoice: () -> Unit,
+    onToggleMemory: (enabled: Boolean, approvalRequired: Boolean) -> Unit,
+    onSaveProfile: (UserProfileUi) -> Unit,
+    onInstallOwnerPreset: () -> Unit,
+    onResetFreshProfile: () -> Unit,
+    onApprovePendingMemory: (id: String) -> Unit,
+    onRejectPendingMemory: (id: String) -> Unit,
+    onDeleteMemory: (id: String) -> Unit,
+    onClearAllPersonalData: () -> Unit,
+    onDownloadModel: (id: String) -> Unit,
+    onSelectModel: (id: String) -> Unit,
+    onDeleteModel: (id: String) -> Unit,
+    onToggleOfflineOnly: (Boolean) -> Unit,
+    onTriggerRoutine: (String) -> Unit
 ) {
     val settings = uiState.settings
     val perms = settings.permissions
+
+    var expandContacts by remember { mutableStateOf(false) }
+    var expandAlarms by remember { mutableStateOf(false) }
+    var expandPersonality by remember { mutableStateOf(false) }
+    var expandMemory by remember { mutableStateOf(false) }
+    var expandModels by remember { mutableStateOf(false) }
+    var expandRoutines by remember { mutableStateOf(false) }
+    var expandPrivacy by remember { mutableStateOf(false) }
+
+    // Contact form state
+    var contactName by remember { mutableStateOf("") }
+    var contactNick by remember { mutableStateOf("") }
+    var contactPhone by remember { mutableStateOf("") }
+    var contactSearch by remember { mutableStateOf("") }
+
+    // Alarm form state
+    var alarmHour by remember { mutableIntStateOf(6) }
+    var alarmMinute by remember { mutableIntStateOf(30) }
+    var alarmLabel by remember { mutableStateOf("Morning Wake-Up") }
+    var alarmCat by remember { mutableStateOf("wakeup") }
+    var alarmMsg by remember { mutableStateOf(settings.customWakeupMessage) }
+
+    // Personality draft state
+    var draftName by remember { mutableStateOf(settings.assistantName) }
+    var draftWake by remember { mutableStateOf(settings.wakeWord) }
+    var draftGreet by remember { mutableStateOf(settings.preferredGreeting) }
+    var draftTone by remember { mutableStateOf(settings.personalityTone) }
+    var draftLength by remember { mutableStateOf(settings.responseLength) }
+    var draftPitch by remember { mutableStateOf(settings.speechPitch) }
+    var draftWakeMsg by remember { mutableStateOf(settings.customWakeupMessage) }
+    var draftSleepMsg by remember { mutableStateOf(settings.customSleepMessage) }
+
+    // Profile draft state
+    var profName by remember(uiState.userProfile.name) { mutableStateOf(uiState.userProfile.name) }
+    var profRole by remember(uiState.userProfile.role) { mutableStateOf(uiState.userProfile.role) }
+    var profSkills by remember(uiState.userProfile.skillsCsv) { mutableStateOf(uiState.userProfile.skillsCsv) }
+    var profProjects by remember(uiState.userProfile.projectsCsv) { mutableStateOf(uiState.userProfile.projectsCsv) }
 
     Column(
         modifier = Modifier
@@ -557,6 +723,9 @@ private fun YaduSettingsScreen(
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // ============================================================
+        // PRESERVED TOP HEADER & EXISTING SETTINGS (UNCHANGED LAYOUT)
+        // ============================================================
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -565,7 +734,7 @@ private fun YaduSettingsScreen(
             Column {
                 Text("YADU Settings", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    text = if (uiState.isOnline) "Online Ready · Zero Cloud AI Keys" else "Offline Mode · On-Device Core",
+                    text = if (uiState.isOnline && !settings.offlineOnlyMode) "Online Ready · Zero Cloud AI Keys" else "Offline Mode · On-Device Core",
                     color = Color(0xFF94A3B8),
                     fontSize = 11.sp
                 )
@@ -575,7 +744,6 @@ private fun YaduSettingsScreen(
             }
         }
 
-        // Section 1: Customizable Assistant Permissions
         Text("CUSTOMIZE PERMISSIONS", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 
         Row(
@@ -700,7 +868,6 @@ private fun YaduSettingsScreen(
             onCheckedChange = { onUpdatePermissions(perms.copy(notifications = it)) }
         )
 
-        // Section 2: Voice & Wake Service
         Text("VOICE & WAKE SERVICE", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
 
         PermissionToggleRow(
@@ -755,7 +922,6 @@ private fun YaduSettingsScreen(
             }
         }
 
-        // Section 3: Orb Themes
         Text("ORB SPECTRUM THEME", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
         Row(
             modifier = Modifier
@@ -784,7 +950,493 @@ private fun YaduSettingsScreen(
                 }
             }
         }
+
+        // ============================================================
+        // APPENDED SETTINGS CARDS (MATCHING EXACT #0B0E18 CARD STYLE)
+        // ============================================================
+
+        Text("ADVANCED CONTROLS & PERSONALIZATION", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+
+        // 1. Trusted Contacts & Voice Calling
+        ExpandableSettingsCard(
+            title = "Trusted Contacts (${uiState.trustedContacts.size})",
+            subtitle = "Add, nickname, import from phone, toggle & confirm voice calls",
+            expanded = expandContacts,
+            accent = accent,
+            onToggleExpand = { expandContacts = !expandContacts }
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPickSystemContact, modifier = Modifier.weight(1f)) {
+                    Text("Import from Phone", fontSize = 12.sp, color = Color.White)
+                }
+            }
+            YaduInputField(value = contactName, onValueChange = { contactName = it }, label = "Name (e.g. Mummy)")
+            YaduInputField(value = contactNick, onValueChange = { contactNick = it }, label = "Nickname (optional)")
+            YaduInputField(value = contactPhone, onValueChange = { contactPhone = it }, label = "Mobile Number (+91...)")
+            Button(
+                onClick = {
+                    if (contactName.isNotBlank() && contactPhone.isNotBlank()) {
+                        onAddTrustedContact(contactName.trim(), contactNick.trim(), contactPhone.trim())
+                        contactName = ""; contactNick = ""; contactPhone = ""
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Save Trusted Contact", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            YaduInputField(value = contactSearch, onValueChange = { contactSearch = it }, label = "Search trusted contacts...")
+            val filtered = uiState.trustedContacts.filter {
+                contactSearch.isBlank() ||
+                    it.name.contains(contactSearch, ignoreCase = true) ||
+                    it.nickname.contains(contactSearch, ignoreCase = true) ||
+                    it.phone.contains(contactSearch)
+            }
+            filtered.forEach { tc ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF060812))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (tc.nickname.isNotBlank()) "${tc.name} (${tc.nickname})" else tc.name,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(tc.phone, color = Color(0xFF64748B), fontSize = 11.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = tc.enabled, onCheckedChange = { onToggleTrustedContact(tc.id, it) })
+                        TextButton(onClick = { onDeleteTrustedContact(tc.id) }) {
+                            Text("Del", color = Color(0xFFFB7185), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Personal Alarms, Sleep & Daily Reminders
+        ExpandableSettingsCard(
+            title = "Personal Alarms & Sleep Reminders (${uiState.alarms.size})",
+            subtitle = "Custom TTS wake-up speech, sleep reminder, study & work schedules",
+            expanded = expandAlarms,
+            accent = accent,
+            onToggleExpand = { expandAlarms = !expandAlarms }
+        ) {
+            if (!uiState.exactAlarmAllowed) {
+                Text(
+                    "Note: Exact Alarm permission is disabled in Android Settings. Schedules use approximate battery-friendly timing.",
+                    color = Color(0xFFFBBF24),
+                    fontSize = 11.sp
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { alarmHour = (alarmHour + 1) % 24 }) {
+                    Text("Hour: ${String.format(java.util.Locale.ENGLISH, "%02d", alarmHour)}", fontSize = 12.sp, color = Color.White)
+                }
+                OutlinedButton(onClick = { alarmMinute = (alarmMinute + 15) % 60 }) {
+                    Text("Min: ${String.format(java.util.Locale.ENGLISH, "%02d", alarmMinute)}", fontSize = 12.sp, color = Color.White)
+                }
+            }
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("wakeup" to "Wake-Up", "sleep" to "Sleep", "study" to "Study", "work" to "Work").forEach { (cat, lbl) ->
+                    OutlinedButton(
+                        onClick = {
+                            alarmCat = cat
+                            if (cat == "sleep") { alarmHour = 22; alarmMinute = 30; alarmLabel = "Sleep Reminder"; alarmMsg = settings.customSleepMessage }
+                            if (cat == "study") { alarmHour = 17; alarmMinute = 0; alarmLabel = "Study Reminder"; alarmMsg = settings.customReminderMessage }
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (alarmCat == cat) accent.copy(alpha = 0.2f) else Color.Transparent
+                        )
+                    ) { Text(lbl, fontSize = 11.sp, color = Color.White) }
+                }
+            }
+            YaduInputField(value = alarmLabel, onValueChange = { alarmLabel = it }, label = "Alarm Label")
+            YaduInputField(value = alarmMsg, onValueChange = { alarmMsg = it }, label = "Spoken TTS Voice Message")
+            Button(
+                onClick = {
+                    onUpsertAlarm(alarmHour, alarmMinute, alarmLabel.ifBlank { "Yadu Alarm" }, alarmCat, alarmMsg, true, "0,1,2,3,4,5,6", 5)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A)),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Schedule Alarm / Routine", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+            uiState.alarms.forEach { al ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF060812))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "${String.format(java.util.Locale.ENGLISH, "%02d:%02d", al.hour, al.minute)} · ${al.label}",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(al.customVoiceMessage.ifBlank { al.category }, color = Color(0xFF64748B), fontSize = 11.sp)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(checked = al.enabled, onCheckedChange = { onToggleAlarm(al.id, it) })
+                        TextButton(onClick = { onDeleteAlarm(al.id) }) {
+                            Text("Del", color = Color(0xFFFB7185), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Personality & Voice Customization
+        ExpandableSettingsCard(
+            title = "Personality & Voice Customization",
+            subtitle = "Assistant name, wake phrase, greeting, tone, pitch & voice preview",
+            expanded = expandPersonality,
+            accent = accent,
+            onToggleExpand = { expandPersonality = !expandPersonality }
+        ) {
+            YaduInputField(value = draftName, onValueChange = { draftName = it }, label = "Assistant Name (default: Yadu)")
+            YaduInputField(value = draftWake, onValueChange = { draftWake = it }, label = "Wake Word (e.g. Hey Yadu)")
+            YaduInputField(value = draftGreet, onValueChange = { draftGreet = it }, label = "Preferred Greeting")
+            Text("Pitch: ${String.format(java.util.Locale.ENGLISH, "%.1f", draftPitch)}", color = Color.White, fontSize = 12.sp)
+            Slider(
+                value = draftPitch,
+                onValueChange = { draftPitch = it },
+                valueRange = 0.6f..1.5f,
+                colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+            )
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("friendly", "formal", "respectful", "concise").forEach { t ->
+                    OutlinedButton(
+                        onClick = { draftTone = t },
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if (draftTone == t) accent.copy(alpha = 0.2f) else Color.Transparent)
+                    ) { Text(t.replaceFirstChar { it.uppercase() }, fontSize = 11.sp, color = Color.White) }
+                }
+            }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("brief", "balanced", "detailed").forEach { len ->
+                    OutlinedButton(
+                        onClick = { draftLength = len },
+                        colors = ButtonDefaults.outlinedButtonColors(containerColor = if (draftLength == len) accent.copy(alpha = 0.2f) else Color.Transparent)
+                    ) { Text(len.replaceFirstChar { it.uppercase() }, fontSize = 11.sp, color = Color.White) }
+                }
+            }
+            YaduInputField(value = draftWakeMsg, onValueChange = { draftWakeMsg = it }, label = "Custom Wake-Up Speech")
+            YaduInputField(value = draftSleepMsg, onValueChange = { draftSleepMsg = it }, label = "Custom Sleep Reminder Speech")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        onSavePersonality(draftName, draftWake, draftGreet, draftPitch, draftTone, draftLength, draftWakeMsg, draftSleepMsg)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A))
+                ) { Text("Save Personality", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                OutlinedButton(onClick = onPreviewVoice) {
+                    Text("Preview Voice", fontSize = 12.sp, color = Color.White)
+                }
+            }
+        }
+
+        // 4. Personal Memory
+        ExpandableSettingsCard(
+            title = "Personal Memory (${uiState.memories.size} saved)",
+            subtitle = "Encrypted on-device memory, pending approvals & owner profile",
+            expanded = expandMemory,
+            accent = accent,
+            onToggleExpand = { expandMemory = !expandMemory }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Personal Memory Active", color = Color.White, fontSize = 13.sp)
+                Switch(
+                    checked = settings.memoryEnabled,
+                    onCheckedChange = { onToggleMemory(it, settings.memoryApprovalRequired) }
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onInstallOwnerPreset, modifier = Modifier.weight(1f)) {
+                    Text("Load Owner Profile (Ankit)", fontSize = 11.sp, color = Color.White)
+                }
+                OutlinedButton(onClick = onResetFreshProfile, modifier = Modifier.weight(1f)) {
+                    Text("Fresh Profile", fontSize = 11.sp, color = Color.White)
+                }
+            }
+            YaduInputField(value = profName, onValueChange = { profName = it }, label = "Your Name")
+            YaduInputField(value = profRole, onValueChange = { profRole = it }, label = "Role / Study Focus")
+            YaduInputField(value = profSkills, onValueChange = { profSkills = it }, label = "Skills (comma separated)")
+            YaduInputField(value = profProjects, onValueChange = { profProjects = it }, label = "Projects (comma separated)")
+            Button(
+                onClick = {
+                    onSaveProfile(
+                        uiState.userProfile.copy(
+                            name = profName.trim(),
+                            role = profRole.trim(),
+                            skillsCsv = profSkills.trim(),
+                            projectsCsv = profProjects.trim()
+                        )
+                    )
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A))
+            ) { Text("Save Profile", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+
+            if (uiState.pendingMemories.isNotEmpty()) {
+                Text("Pending Approval (${uiState.pendingMemories.size})", color = Color(0xFFFBBF24), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                uiState.pendingMemories.forEach { sug ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF060812))
+                            .padding(10.dp)
+                    ) {
+                        Text("[${sug.category}] ${sug.content}", color = Color.White, fontSize = 12.sp)
+                        Text(sug.reason, color = Color(0xFF94A3B8), fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { onApprovePendingMemory(sug.id) }) {
+                                Text("Approve", color = Color(0xFF34D399), fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { onRejectPendingMemory(sug.id) }) {
+                                Text("Reject", color = Color(0xFFFB7185), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            uiState.memories.take(8).forEach { m ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF060812))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("[${m.category}] ${m.key}", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Text(m.content, color = Color.White, fontSize = 12.sp)
+                    }
+                    TextButton(onClick = { onDeleteMemory(m.id) }) {
+                        Text("Del", color = Color(0xFFFB7185), fontSize = 11.sp)
+                    }
+                }
+            }
+
+            OutlinedButton(onClick = onClearAllPersonalData) {
+                Text("Clear All Personal Data", color = Color(0xFFFB7185), fontSize = 12.sp)
+            }
+        }
+
+        // 5. Local AI Models
+        ExpandableSettingsCard(
+            title = "Local AI Models (Offline Open-Weight)",
+            subtitle = "Hardware check, GGUF downloads & active model (${settings.selectedModelId})",
+            expanded = expandModels,
+            accent = accent,
+            onToggleExpand = { expandModels = !expandModels }
+        ) {
+            Text(
+                text = if (uiState.llamaNativeReady) {
+                    "Native llama.cpp JNI engine ready."
+                } else {
+                    "Deterministic Intent + Math Engine active. Optional GGUF LLM runtime activates when libyadu_llama.so is present."
+                },
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp
+            )
+            uiState.modelDownloadProgress?.let { pct ->
+                Text("Downloading model: $pct%", color = accent, fontSize = 12.sp)
+            }
+            if (uiState.modelStatusMessage.isNotBlank()) {
+                Text(uiState.modelStatusMessage, color = Color(0xFF34D399), fontSize = 11.sp)
+            }
+            uiState.localModels.forEach { m ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF060812))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text("${m.displayName} (${m.sizeMb} MB · ${m.quantization})", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(m.compatibilityNote, color = if (m.compatible) Color(0xFF34D399) else Color(0xFFFBBF24), fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (m.installed) {
+                            OutlinedButton(onClick = { onSelectModel(m.id) }) {
+                                Text(if (settings.selectedModelId == m.id) "Active" else "Select", fontSize = 11.sp, color = accent)
+                            }
+                            if (m.id != "yadu-rule-core") {
+                                TextButton(onClick = { onDeleteModel(m.id) }) {
+                                    Text("Delete", color = Color(0xFFFB7185), fontSize = 11.sp)
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { onDownloadModel(m.id) },
+                                enabled = m.compatible
+                            ) {
+                                Text(if (m.compatible) "Download GGUF" else "Insufficient RAM/Storage", fontSize = 11.sp, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Smart Routines
+        ExpandableSettingsCard(
+            title = "Smart Routines",
+            subtitle = "Study Mode, Good Night & Morning Wake routines",
+            expanded = expandRoutines,
+            accent = accent,
+            onToggleExpand = { expandRoutines = !expandRoutines }
+        ) {
+            listOf(
+                "study mode" to "Study Mode (25 min focus + DND)",
+                "good night" to "Good Night (Battery check + Sleep mode)"
+            ).forEach { (cmd, desc) ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF060812))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(desc, color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onTriggerRoutine(cmd); onBack() }) {
+                        Text("Run", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // 7. Privacy & Security
+        ExpandableSettingsCard(
+            title = "Privacy & Security",
+            subtitle = "Offline-Only Mode & Android Keystore AES-256-GCM encryption",
+            expanded = expandPrivacy,
+            accent = accent,
+            onToggleExpand = { expandPrivacy = !expandPrivacy }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Offline-Only Privacy Mode", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Block all web searches & weather network calls", color = Color(0xFF64748B), fontSize = 11.sp)
+                }
+                Switch(checked = settings.offlineOnlyMode, onCheckedChange = onToggleOfflineOnly)
+            }
+            Text(
+                "Sensitive local memories are encrypted on-device with Android Keystore AES-256-GCM. Zero cloud AI keys and zero background audio upload.",
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp
+            )
+        }
+
+        // ============================================================
+        // VERY LAST SETTINGS SECTION: DEVELOPER INFORMATION
+        // ============================================================
+        Text("DEVELOPER INFORMATION", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xFF0B0E18))
+                .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(14.dp))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(DeveloperIdentity.DEVELOPER_NAME, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text("${DeveloperIdentity.ROLE} · ${DeveloperIdentity.APP_NAME} (${DeveloperIdentity.ASSISTANT_NAME})", color = accent, fontSize = 12.sp)
+            Text(DeveloperIdentity.CATEGORY, color = Color(0xFF94A3B8), fontSize = 12.sp)
+            Text(DeveloperIdentity.STACK, color = Color(0xFF64748B), fontSize = 11.sp)
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
+}
+
+@Composable
+private fun ExpandableSettingsCard(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    accent: Color,
+    onToggleExpand: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color(0xFF0B0E18))
+            .border(1.dp, Color(0xFF1E293B), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onToggleExpand() },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(subtitle, color = Color(0xFF64748B), fontSize = 11.sp)
+            }
+            Text(if (expanded) "Hide" else "Open", color = accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (expanded) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun YaduInputField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label, fontSize = 11.sp) },
+        singleLine = false,
+        modifier = Modifier.fillMaxWidth(),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Color.White,
+            unfocusedTextColor = Color.White,
+            focusedBorderColor = Color(0xFF60A5FA),
+            unfocusedBorderColor = Color(0xFF1E293B),
+            focusedLabelColor = Color(0xFF94A3B8),
+            unfocusedLabelColor = Color(0xFF64748B)
+        )
+    )
 }
 
 @Composable

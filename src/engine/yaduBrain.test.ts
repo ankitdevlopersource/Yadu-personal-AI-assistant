@@ -26,7 +26,7 @@ function createBaseContext(overrides: Partial<BrainContext> = {}): BrainContext 
 test('wake word activation responds cleanly', () => {
   const res = processYaduCommand('Yadu', createBaseContext());
   assert.equal(res.intent, 'wake_word');
-  assert.equal(res.speechText, "Yes Sir, I'm listening.");
+  assert.equal(res.speechText, 'Yes, I am listening.');
 });
 
 test('stripWakeWord extracts inline command after Hey Yadu', () => {
@@ -48,7 +48,7 @@ test('developer identity works offline in Hindi and English', () => {
 test('calling workflow asks confirmation, handles duplicates, and confirms before placing call', () => {
   const step1 = processYaduCommand('Yadu, mummy ko call karo', createBaseContext());
   assert.equal(step1.intent, 'call_confirm_prompt');
-  assert.equal(step1.replyText, 'Sir, kya main Mummy ko call kar doon?');
+  assert.equal(step1.replyText, 'Kya main Mummy (+91 98765 00001) ko call kar doon?');
   assert.equal(step1.nextPendingFlow?.type, 'call_confirm');
 
   const step2 = processYaduCommand('Yes', createBaseContext({ pendingFlow: step1.nextPendingFlow }));
@@ -62,7 +62,7 @@ test('calling workflow asks confirmation, handles duplicates, and confirms befor
 
   const nat = processYaduCommand('Please call my mother', createBaseContext());
   assert.equal(nat.intent, 'call_confirm_prompt');
-  assert.equal(nat.replyText, 'Sir, kya main Mummy ko call kar doon?');
+  assert.equal(nat.replyText, 'Kya main Mummy (+91 98765 00001) ko call kar doon?');
 });
 
 test('WhatsApp multi-turn message flow drafts, asks confirmation, and never falsely claims sent', () => {
@@ -71,7 +71,7 @@ test('WhatsApp multi-turn message flow drafts, asks confirmation, and never fals
 
   const step1 = processYaduCommand('Yadu, Mummy ko WhatsApp message bhejo', createBaseContext());
   assert.equal(step1.intent, 'whatsapp_ask_message');
-  assert.equal(step1.replyText, 'Sir, kya message bhejna hai?');
+  assert.equal(step1.replyText, 'Mummy ko kya message bhejna hai?');
 
   const step2 = processYaduCommand(
     'Kal main tumse milne aaunga',
@@ -193,7 +193,7 @@ test('compound and stuttered YouTube and Chrome search commands extract clean qu
     createBaseContext({ isOnline: true }),
   );
   assert.equal(yt.intent, 'online_youtube');
-  assert.equal(yt.replyText, 'Searching YouTube for "Arjit Singh song", Sir.');
+  assert.equal(yt.replyText, 'Searching YouTube for "Arjit Singh song".');
   const ytEffect = yt.sideEffects.find((e) => e.type === 'online_action');
   assert.ok(ytEffect && ytEffect.type === 'online_action');
   assert.equal(ytEffect.request.query, 'Arjit Singh song');
@@ -211,4 +211,61 @@ test('compound and stuttered YouTube and Chrome search commands extract clean qu
   const caps = processYaduCommand('What can you do?', createBaseContext());
   assert.equal(caps.intent, 'capabilities');
 });
+
+test('Trusted Contacts nicknames, disabled contacts, and Offline-Only Privacy Mode work cleanly', () => {
+  const disabledContacts = DEFAULT_CONTACTS.map((c) => (c.id === 'c-1' ? { ...c, enabled: false } : c));
+  const blockedCall = processYaduCommand('Call Mummy', createBaseContext({ contacts: disabledContacts }));
+  assert.equal(blockedCall.intent, 'call_contact_not_found');
+
+  const withNick = [
+    { id: 'tc1', name: 'Rohan Sharma', nickname: 'Bestie', aliases: [], phone: '+91 90000 11111', hasWhatsApp: true, enabled: true, trusted: true },
+  ];
+  const nickCall = processYaduCommand('Call Bestie', createBaseContext({ contacts: withNick }));
+  assert.equal(nickCall.intent, 'call_confirm_prompt');
+  assert.match(nickCall.replyText, /Rohan Sharma/);
+
+  const offlineBlocked = processYaduCommand(
+    'Search Python tutorials on Google',
+    createBaseContext({
+      isOnline: true,
+      settings: { ...DEFAULT_SETTINGS, offlineOnlyMode: true },
+    }),
+  );
+  assert.equal(offlineBlocked.intent, 'offline_only_blocked');
+});
+
+test('Smart Personal Alarms (wake-up, sleep, study) and Offline Math + Personal Memory recall work in yaduBrain', () => {
+  const sleepAlarm = processYaduCommand('Set a sleep reminder for 10:30 PM', createBaseContext());
+  assert.equal(sleepAlarm.intent, 'set_alarm');
+  const alarmSide = sleepAlarm.sideEffects.find((s) => s.type === 'add_alarm');
+  assert.ok(alarmSide && alarmSide.type === 'add_alarm');
+  assert.equal(alarmSide.hour, 22);
+  assert.equal(alarmSide.minute, 30);
+  assert.equal(alarmSide.category, 'sleep');
+
+  const algebra = processYaduCommand('Solve 2x + 5 = 15', createBaseContext());
+  assert.equal(algebra.intent, 'math_linear_equation');
+  assert.match(algebra.replyText, /x = 5/);
+
+  const recall = processYaduCommand(
+    'What do you remember about me?',
+    createBaseContext({
+      userProfile: {
+        name: 'Ankit',
+        role: 'CS Student',
+        skills: ['Kotlin', 'Python'],
+        projects: ['YADU AI'],
+        learningFocus: ['Local AI'],
+        preferredLanguage: 'hi',
+        preferredExplanationStyle: 'Step-by-step',
+        isOwnerPreset: true,
+        updatedAt: 100,
+      },
+    }),
+  );
+  assert.equal(recall.intent, 'memory_recall');
+  assert.match(recall.replyText, /Ankit/);
+  assert.match(recall.replyText, /YADU AI/);
+});
+
 

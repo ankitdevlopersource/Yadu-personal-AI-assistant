@@ -17,4 +17,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":devicecontrol"))
+    implementation(project(":memory"))
+    implementation(project(":speech"))
+    implementation("androidx.core:core-ktx:1.13.1")
 }

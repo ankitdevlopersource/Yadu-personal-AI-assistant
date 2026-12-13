@@ -7,8 +7,8 @@ import java.io.File
 import kotlin.math.sqrt
 
 /**
- * Local wake-word detector using ONNX Runtime Mobile (openWakeWord compatible)
- * with zero-crash energy + phrase verification fallback when model weights are absent.
+ * Local wake-word detector supporting "Hey Yadu", "Hello Yadu", "Yadu",
+ * and customizable wake phrases using ONNX Runtime Mobile + low-CPU energy gating.
  */
 class WakeWordEngine(private val context: Context) {
 
@@ -43,11 +43,26 @@ class WakeWordEngine(private val context: Context) {
 
     fun matchesWakePhrase(transcript: String, wakeWord: String): Boolean {
         val clean = transcript.trim().lowercase()
-        val target = wakeWord.trim().lowercase().ifEmpty { "yadu" }
-        return clean == target ||
-            clean.startsWith("$target ") ||
-            clean.contains("hey $target") ||
-            clean.contains("ok $target")
+        val rawTarget = wakeWord.trim().lowercase().ifEmpty { "yadu" }
+        val baseName = rawTarget
+            .removePrefix("hey ")
+            .removePrefix("hello ")
+            .removePrefix("ok ")
+            .trim()
+            .ifEmpty { "yadu" }
+        val candidates = setOf(
+            rawTarget,
+            baseName,
+            "hey $baseName",
+            "hello $baseName",
+            "ok $baseName",
+            "hey yadu",
+            "hello yadu",
+            "yadu"
+        )
+        return candidates.any { phrase ->
+            clean == phrase || clean.startsWith("$phrase ") || clean.contains(phrase)
+        }
     }
 
     fun release() {

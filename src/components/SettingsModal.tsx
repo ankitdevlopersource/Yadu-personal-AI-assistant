@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Bell,
   Bluetooth,
+  Check,
   Download,
   FileCode2,
   Flashlight,
@@ -11,12 +13,14 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
+  Volume2,
   Wifi,
   WifiOff,
   X,
 } from 'lucide-react';
 import { THEME_PALETTES } from '../engine/defaults';
 import type {
+  AlarmCategory,
   AlarmItem,
   AssistantLanguage,
   AssistantPersonality,
@@ -24,15 +28,19 @@ import type {
   ContactItem,
   ConversationTurn,
   DeviceState,
+  MemoryCategory,
+  MemoryItem,
   NoteItem,
   OfflineModelId,
   OfflineModelOption,
+  PendingMemorySuggestion,
   ReminderItem,
   ResponseLength,
   TaskItem,
   ThemeId,
   ThemePalette,
   TimerItem,
+  UserProfile,
   YaduSettings,
 } from '../engine/types';
 
@@ -42,6 +50,8 @@ interface AndroidFileEntry {
   path: string;
   size: number;
 }
+
+const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 interface SettingsModalProps {
   open: boolean;
@@ -61,11 +71,25 @@ interface SettingsModalProps {
   timers: TimerItem[];
   alarms: AlarmItem[];
   history: ConversationTurn[];
+  userProfile: UserProfile;
+  memories: MemoryItem[];
+  pendingMemories: PendingMemorySuggestion[];
   onUpdateSettings: (patch: Partial<YaduSettings>) => void;
   onToggleDevice: (key: 'flashlight' | 'wifi' | 'bluetooth' | 'dnd' | 'simAvailable' | 'whatsappInstalled') => void;
   onChangeVolume: (vol: number) => void;
-  onAddContact: (name: string, phone: string) => void;
+  onAddContact: (name: string, phone: string, nickname?: string) => void;
+  onToggleContact: (id: string, enabled: boolean) => void;
   onDeleteContact: (id: string) => void;
+  onAddAlarm: (alarm: Omit<AlarmItem, 'id'>) => void;
+  onToggleAlarm: (id: string, enabled: boolean) => void;
+  onDeleteAlarm: (id: string) => void;
+  onPreviewVoice: () => void;
+  onUpdateProfile: (profile: UserProfile) => void;
+  onInstallOwnerPreset: () => void;
+  onResetFreshProfile: () => void;
+  onApprovePendingMemory: (id: string) => void;
+  onRejectPendingMemory: (id: string) => void;
+  onDeleteMemory: (id: string) => void;
   onRunRoutine: (routine: AutomationRoutine) => void;
   onDeleteNoteRequest: (note: NoteItem) => void;
   onDeleteTurn: (id: string) => void;
@@ -92,12 +116,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   notes,
   reminders,
   timers,
+  alarms,
   history,
+  userProfile,
+  memories,
+  pendingMemories,
   onUpdateSettings,
   onToggleDevice,
   onChangeVolume,
   onAddContact,
+  onToggleContact,
   onDeleteContact,
+  onAddAlarm,
+  onToggleAlarm,
+  onDeleteAlarm,
+  onPreviewVoice,
+  onUpdateProfile,
+  onInstallOwnerPreset,
+  onResetFreshProfile,
+  onApprovePendingMemory,
+  onRejectPendingMemory,
+  onDeleteMemory,
   onRunRoutine,
   onDeleteNoteRequest,
   onDeleteTurn,
@@ -111,12 +150,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [historySearch, setHistorySearch] = useState('');
+  const [memorySearch, setMemorySearch] = useState('');
+  const [memoryCatFilter, setMemoryCatFilter] = useState<'all' | MemoryCategory>('all');
+  const [contactSearch, setContactSearch] = useState('');
   const [newContactName, setNewContactName] = useState('');
+  const [newContactNick, setNewContactNick] = useState('');
   const [newContactPhone, setNewContactPhone] = useState('');
+
+  // Alarm composer state
+  const [newAlarmTime, setNewAlarmTime] = useState('06:30');
+  const [newAlarmLabel, setNewAlarmLabel] = useState('Morning Wake-Up');
+  const [newAlarmCat, setNewAlarmCat] = useState<AlarmCategory>('wakeup');
+  const [newAlarmDays, setNewAlarmDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+  const [newAlarmMsg, setNewAlarmMsg] = useState(
+    settings.customWakeupMessage || 'Good morning! Time to start your day.',
+  );
+  const [newAlarmSnooze, setNewAlarmSnooze] = useState(5);
+
   const [androidFiles, setAndroidFiles] = useState<AndroidFileEntry[]>([]);
   const [selectedAndroidPath, setSelectedAndroidPath] = useState('');
   const [androidCode, setAndroidCode] = useState('');
-  const [browserMicState, setBrowserMicState] = useState<'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'>('checking');
+  const [browserMicState, setBrowserMicState] = useState<
+    'checking' | 'granted' | 'prompt' | 'denied' | 'unsupported'
+  >('checking');
   const [micCheckNote, setMicCheckNote] = useState('');
 
   useEffect(() => {
@@ -201,6 +257,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     .reverse()
     .filter((h) => !historySearch.trim() || h.text.toLowerCase().includes(historySearch.toLowerCase()));
 
+  const filteredContacts = contacts.filter(
+    (c) =>
+      !contactSearch.trim() ||
+      c.name.toLowerCase().includes(contactSearch.toLowerCase()) ||
+      (c.nickname && c.nickname.toLowerCase().includes(contactSearch.toLowerCase())) ||
+      c.phone.includes(contactSearch),
+  );
+
+  const filteredMemories = memories.filter((m) => {
+    const matchesCat = memoryCatFilter === 'all' || m.category === memoryCatFilter;
+    const matchesQ =
+      !memorySearch.trim() ||
+      m.content.toLowerCase().includes(memorySearch.toLowerCase()) ||
+      m.key.toLowerCase().includes(memorySearch.toLowerCase());
+    return matchesCat && matchesQ;
+  });
+
+  const handleCreateAlarm = (e: React.FormEvent) => {
+    e.preventDefault();
+    const [hhRaw, mmRaw] = newAlarmTime.split(':');
+    const hour = Math.max(0, Math.min(23, parseInt(hhRaw || '6', 10) || 0));
+    const minute = Math.max(0, Math.min(59, parseInt(mmRaw || '30', 10) || 0));
+    const h12 = hour % 12 === 0 ? 12 : hour % 12;
+    const ampm = hour >= 12 ? 'PM' : 'AM';
+    const timeLabel = `${String(h12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${ampm}`;
+    onAddAlarm({
+      timeLabel,
+      hour,
+      minute,
+      label: newAlarmLabel.trim() || 'Personal Alarm',
+      category: newAlarmCat,
+      days: newAlarmDays.length > 0 ? newAlarmDays : [0, 1, 2, 3, 4, 5, 6],
+      repeatDaily: newAlarmDays.length === 7,
+      customVoiceMessage: newAlarmMsg.trim(),
+      snoozeMinutes: newAlarmSnooze,
+      volume: device.volume,
+      speechRate: settings.speechRate,
+      enabled: true,
+    });
+  };
+
   return (
     <div
       role="dialog"
@@ -208,12 +305,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       aria-label="YADU Settings"
       className="fixed inset-0 z-50 bg-[#040509] flex flex-col"
     >
-      {/* Top Settings Header */}
+      {/* Top Settings Header (Preserved) */}
       <div className="border-b border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-3">
           <h2 className="font-display text-lg font-semibold text-white">Settings</h2>
           <span className="text-xs font-mono-tabular text-slate-400">
-            {isOnline ? 'Online Mode' : 'Offline Mode'}
+            {isOnline && !settings.offlineOnlyMode ? 'Online Mode' : 'Offline Mode'}
           </span>
         </div>
         <button
@@ -227,7 +324,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </button>
       </div>
 
-      {/* Settings Navigation Tabs */}
+      {/* Settings Navigation Tabs (Preserved) */}
       <div className="border-b border-slate-800 px-4 sm:px-6 py-2.5 flex items-center gap-2 overflow-x-auto shrink-0">
         {(
           [
@@ -278,7 +375,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              {/* Quick Permission Presets */}
               <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-5">
                 <span className="text-xs text-slate-400 mr-1">Quick Presets:</span>
                 <button
@@ -339,7 +435,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              {/* Browser Microphone Hardware Access */}
               <div className="rounded-xl border border-slate-800 bg-[#0b0e18] p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-xs font-semibold text-white">
@@ -359,54 +454,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </button>
               </div>
 
-              {/* Individual Customizable Permission Switches */}
               <div className="space-y-3 border-t border-slate-800/80 pt-5">
-                <h4 className="text-xs font-medium text-slate-400">
-                  Individual App & Device Permissions
-                </h4>
+                <h4 className="text-xs font-medium text-slate-400">Individual App & Device Permissions</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   {(
                     [
-                      {
-                        key: 'microphone',
-                        label: 'Microphone Voice Input',
-                        desc: 'Listen to spoken commands via mic',
-                      },
-                      {
-                        key: 'autoFollowUp',
-                        label: 'Hands-Free Follow-Up',
-                        desc: 'Auto-listen for next command after reply',
-                      },
-                      {
-                        key: 'appLaunch',
-                        label: 'Open Apps & Websites',
-                        desc: 'Launch YouTube, Google, Gmail & Maps',
-                      },
-                      {
-                        key: 'onlineAccess',
-                        label: 'Online Search & Weather',
-                        desc: 'Allow Google/YouTube searches & weather',
-                      },
-                      {
-                        key: 'contacts',
-                        label: 'Contacts Access',
-                        desc: 'Look up saved contacts by voice',
-                      },
-                      {
-                        key: 'phoneCall',
-                        label: 'Phone Calling',
-                        desc: 'Dial saved numbers after confirmation',
-                      },
-                      {
-                        key: 'whatsapp',
-                        label: 'WhatsApp Messaging',
-                        desc: 'Open chats & prepare WhatsApp messages',
-                      },
-                      {
-                        key: 'notifications',
-                        label: 'Timers & Alert Chimes',
-                        desc: 'Play completion tones & reminders',
-                      },
+                      { key: 'microphone', label: 'Microphone Voice Input', desc: 'Listen to spoken commands via mic' },
+                      { key: 'autoFollowUp', label: 'Hands-Free Follow-Up', desc: 'Auto-listen for next command after reply' },
+                      { key: 'appLaunch', label: 'Open Apps & Websites', desc: 'Launch YouTube, Google, Gmail & Maps' },
+                      { key: 'onlineAccess', label: 'Online Search & Weather', desc: 'Allow Google/YouTube searches & weather' },
+                      { key: 'contacts', label: 'Contacts Access', desc: 'Look up saved contacts by voice' },
+                      { key: 'phoneCall', label: 'Phone Calling', desc: 'Dial saved numbers after confirmation' },
+                      { key: 'whatsapp', label: 'WhatsApp Messaging', desc: 'Open chats & prepare WhatsApp messages' },
+                      { key: 'notifications', label: 'Timers & Alert Chimes', desc: 'Play completion tones & reminders' },
                     ] as const
                   ).map((perm) => {
                     const enabled = settings.permissions[perm.key];
@@ -437,9 +497,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="space-y-3 border-t border-slate-800/80 pt-5 text-xs">
-                <h4 className="text-xs font-medium text-slate-400">
-                  Device Environment Conditions
-                </h4>
+                <h4 className="text-xs font-medium text-slate-400">Device Environment Conditions</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <button
                     type="button"
@@ -447,9 +505,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="flex items-center justify-between px-4 py-3 rounded-xl border border-slate-800 bg-[#0b0e18] text-slate-200 min-h-[44px]"
                   >
                     <span>SIM / Cellular Network</span>
-                    <span className="font-mono-tabular text-sky-400">
-                      {device.simAvailable ? 'Active' : 'Missing'}
-                    </span>
+                    <span className="font-mono-tabular text-sky-400">{device.simAvailable ? 'Active' : 'Missing'}</span>
                   </button>
                   <button
                     type="button"
@@ -463,12 +519,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {/* Appended Privacy & Security Section */}
+              <div className="rounded-xl border border-slate-800 bg-[#0b0e18] p-4 space-y-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <div className="font-semibold text-white">Offline-Only Privacy Mode</div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Block all outbound web search & weather requests; stay 100% local.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    aria-label="Offline-Only Privacy Mode"
+                    checked={Boolean(settings.offlineOnlyMode)}
+                    onChange={(e) => onUpdateSettings({ offlineOnlyMode: e.target.checked })}
+                    className="accent-sky-400 w-4 h-4"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Zero cloud AI API keys. Personal memory is stored locally in browser storage (or Android Room + Keystore AES-256-GCM on mobile).
+                </p>
+              </div>
             </div>
           )}
 
           {section === 'voice' && (
             <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
-              <h3 className="text-base font-semibold text-white">Voice, Language & Wake-Word</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-semibold text-white">Voice, Personality & Wake-Word</h3>
+                <button
+                  type="button"
+                  onClick={onPreviewVoice}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-950 min-h-[36px]"
+                  style={{ backgroundColor: palette.accent }}
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>Preview Voice</span>
+                </button>
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -485,7 +574,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <div>
                   <label htmlFor="s-wake" className="block text-xs text-slate-400 mb-1">
-                    Wake Word
+                    Wake Word (e.g. Hey Yadu)
                   </label>
                   <input
                     id="s-wake"
@@ -495,6 +584,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label htmlFor="s-greet" className="block text-xs text-slate-400 mb-1">
+                  Preferred Wake Greeting
+                </label>
+                <input
+                  id="s-greet"
+                  type="text"
+                  value={settings.preferredGreeting || ''}
+                  onChange={(e) => onUpdateSettings({ preferredGreeting: e.target.value })}
+                  placeholder="Yes, I am listening."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -515,7 +618,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
                 <div>
                   <label htmlFor="s-pers" className="block text-xs text-slate-400 mb-1">
-                    Personality
+                    Personality Tone
                   </label>
                   <select
                     id="s-pers"
@@ -523,14 +626,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => onUpdateSettings({ personality: e.target.value as AssistantPersonality })}
                     className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                   >
-                    <option value="respectful">Respectful (Sir)</option>
                     <option value="friendly">Friendly</option>
+                    <option value="formal">Formal</option>
+                    <option value="respectful">Respectful</option>
                     <option value="concise">Concise</option>
                   </select>
                 </div>
                 <div>
                   <label htmlFor="s-len" className="block text-xs text-slate-400 mb-1">
-                    Response Length
+                    Response Depth
                   </label>
                   <select
                     id="s-len"
@@ -538,7 +642,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     onChange={(e) => onUpdateSettings({ responseLength: e.target.value as ResponseLength })}
                     className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                   >
-                    <option value="brief">Brief</option>
+                    <option value="brief">Short / Brief</option>
                     <option value="balanced">Balanced</option>
                     <option value="detailed">Detailed</option>
                   </select>
@@ -557,10 +661,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   <option value="">System Default (Indian / English)</option>
                   {voices.map((v, idx) => (
-                    <option
-                      key={`${v.voiceURI || v.name}::${v.lang}::${idx}`}
-                      value={v.voiceURI || v.name}
-                    >
+                    <option key={`${v.voiceURI || v.name}::${v.lang}::${idx}`} value={v.voiceURI || v.name}>
                       {v.name} ({v.lang})
                     </option>
                   ))}
@@ -606,6 +707,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                <div>
+                  <label htmlFor="s-wake-msg" className="block text-xs text-slate-400 mb-1">
+                    Custom Wake-Up Speech Message
+                  </label>
+                  <input
+                    id="s-wake-msg"
+                    type="text"
+                    value={settings.customWakeupMessage || ''}
+                    onChange={(e) => onUpdateSettings({ customWakeupMessage: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="s-sleep-msg" className="block text-xs text-slate-400 mb-1">
+                    Custom Sleep Reminder Speech
+                  </label>
+                  <input
+                    id="s-sleep-msg"
+                    type="text"
+                    value={settings.customSleepMessage || ''}
+                    onChange={(e) => onUpdateSettings({ customSleepMessage: e.target.value })}
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 text-xs">
                 {[
                   { key: 'wakeWordEnabled', label: 'Wake-Word Detection' },
@@ -632,7 +760,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           {section === 'themes' && (
             <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-5">
-              <h3 className="text-base font-semibold text-white">Orb Themes, Animation & Offline Models</h3>
+              <h3 className="text-base font-semibold text-white">Orb Themes, Animation & Local Models</h3>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                 {(Object.values(THEME_PALETTES) as ThemePalette[]).map((t) => (
                   <button
@@ -640,9 +768,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     onClick={() => onUpdateSettings({ themeId: t.id })}
                     className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs ${
-                      settings.themeId === t.id
-                        ? 'border-sky-400 bg-sky-500/10 text-white'
-                        : 'border-slate-800 text-slate-300'
+                      settings.themeId === t.id ? 'border-sky-400 bg-sky-500/10 text-white' : 'border-slate-800 text-slate-300'
                     }`}
                   >
                     <span
@@ -706,53 +832,65 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
 
               <div className="border-t border-slate-800 pt-4 space-y-2.5">
-                <h4 className="text-xs font-medium text-slate-400">
-                  Local On-Device Models (Zero API Keys)
-                </h4>
-                {models.map((m) => (
-                  <div
-                    key={m.id}
-                    className="rounded-xl border border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="text-xs font-semibold text-white">{m.name}</div>
-                      <div className="text-[11px] font-mono-tabular text-slate-400">
-                        {m.sizeLabel} · Min RAM {m.ramRequiredMb} MB
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-medium text-slate-400">
+                    Offline Open-Source AI Models (Zero API Keys)
+                  </h4>
+                  <span className="text-[11px] font-mono-tabular text-slate-400">
+                    Device RAM: {device.ramTotalMb} MB · Free Storage: {(device.storageTotalGb - device.storageUsedGb).toFixed(1)} GB
+                  </span>
+                </div>
+                {models.map((m) => {
+                  const ramCompatible = device.ramTotalMb >= m.ramRequiredMb;
+                  return (
+                    <div
+                      key={m.id}
+                      className="rounded-xl border border-slate-800 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-white">{m.name}</div>
+                        <div className="text-[11px] font-mono-tabular text-slate-400">
+                          {m.sizeLabel} · {m.quantization} · Min RAM {m.ramRequiredMb} MB ·{' '}
+                          <span className={ramCompatible ? 'text-emerald-400' : 'text-amber-400'}>
+                            {ramCompatible ? 'Compatible' : 'Low RAM'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{m.description}</div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {m.downloaded ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateSettings({ offlineModel: m.id })}
-                            className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-950"
-                            style={{ backgroundColor: settings.offlineModel === m.id ? palette.accent : '#94a3b8' }}
-                          >
-                            {settings.offlineModel === m.id ? 'Active' : 'Select'}
-                          </button>
-                          {m.id !== 'yadu-rule-core' && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {m.downloaded ? (
+                          <>
                             <button
                               type="button"
-                              onClick={() => onRemoveModel(m.id)}
-                              className="px-2.5 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-400"
+                              onClick={() => onUpdateSettings({ offlineModel: m.id })}
+                              className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-950"
+                              style={{ backgroundColor: settings.offlineModel === m.id ? palette.accent : '#94a3b8' }}
                             >
-                              Remove
+                              {settings.offlineModel === m.id ? 'Active' : 'Select'}
                             </button>
-                          )}
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onDownloadModel(m.id)}
-                          className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-200"
-                        >
-                          Stage Model
-                        </button>
-                      )}
+                            {m.id !== 'yadu-rule-core' && (
+                              <button
+                                type="button"
+                                onClick={() => onRemoveModel(m.id)}
+                                className="px-2.5 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-400"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onDownloadModel(m.id)}
+                            className="px-3 py-1.5 rounded-lg text-xs border border-slate-700 text-slate-200"
+                          >
+                            Stage Model
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -813,14 +951,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
+              {/* Trusted Contacts & Voice Calling */}
               <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-3">
-                <h3 className="text-base font-semibold text-white">Local Contacts (Calling & WhatsApp)</h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-semibold text-white">Trusted Contacts & Voice Calling ({contacts.length})</h3>
+                  <input
+                    type="text"
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder="Search name / nickname..."
+                    className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                  />
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!newContactName.trim() || !newContactPhone.trim()) return;
-                    onAddContact(newContactName.trim(), newContactPhone.trim());
+                    onAddContact(newContactName.trim(), newContactPhone.trim(), newContactNick.trim());
                     setNewContactName('');
+                    setNewContactNick('');
                     setNewContactPhone('');
                   }}
                   className="flex flex-wrap gap-2"
@@ -830,14 +979,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     value={newContactName}
                     onChange={(e) => setNewContactName(e.target.value)}
                     placeholder="Contact name..."
-                    className="flex-1 min-w-[140px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    className="flex-1 min-w-[120px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                  />
+                  <input
+                    type="text"
+                    value={newContactNick}
+                    onChange={(e) => setNewContactNick(e.target.value)}
+                    placeholder="Nickname (optional)"
+                    className="w-36 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
                   />
                   <input
                     type="text"
                     value={newContactPhone}
                     onChange={(e) => setNewContactPhone(e.target.value)}
                     placeholder="+91 98765..."
-                    className="flex-1 min-w-[140px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-mono-tabular text-white"
+                    className="flex-1 min-w-[130px] rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-mono-tabular text-white"
                   />
                   <button
                     type="submit"
@@ -850,23 +1006,168 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </form>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {contacts.map((c) => (
-                    <div
-                      key={c.id}
-                      className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-800 text-xs"
-                    >
-                      <div>
-                        <div className="font-medium text-white">{c.name}</div>
-                        <div className="font-mono-tabular text-slate-400">{c.phone}</div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteContact(c.id)}
-                        aria-label={`Delete contact ${c.name}`}
-                        className="text-slate-400 hover:text-rose-400"
+                  {filteredContacts.map((c) => {
+                    const enabled = c.enabled !== false;
+                    return (
+                      <div
+                        key={c.id}
+                        className="flex items-center justify-between px-3 py-2 rounded-xl border border-slate-800 text-xs"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                        <div>
+                          <div className="font-medium text-white">
+                            {c.name}
+                            {c.nickname ? <span className="text-slate-400"> ({c.nickname})</span> : null}
+                          </div>
+                          <div className="font-mono-tabular text-slate-400">{c.phone}</div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            aria-label={`Enable ${c.name}`}
+                            checked={enabled}
+                            onChange={(e) => onToggleContact(c.id, e.target.checked)}
+                            className="accent-sky-400 w-3.5 h-3.5"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => onDeleteContact(c.id)}
+                            aria-label={`Delete contact ${c.name}`}
+                            className="text-slate-400 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Personal Alarms, Sleep Reminders & Smart Routines */}
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-3">
+                <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-sky-400" />
+                  Personal Alarms, Sleep Reminders & Daily Schedules ({alarms.length})
+                </h3>
+                <form onSubmit={handleCreateAlarm} className="space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <input
+                      type="time"
+                      value={newAlarmTime}
+                      onChange={(e) => setNewAlarmTime(e.target.value)}
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-tabular"
+                    />
+                    <select
+                      value={newAlarmCat}
+                      onChange={(e) => {
+                        const cat = e.target.value as AlarmCategory;
+                        setNewAlarmCat(cat);
+                        if (cat === 'sleep') {
+                          setNewAlarmTime('22:30');
+                          setNewAlarmLabel('Sleep Reminder');
+                          setNewAlarmMsg(settings.customSleepMessage || 'Time to rest.');
+                        } else if (cat === 'study') {
+                          setNewAlarmTime('17:00');
+                          setNewAlarmLabel('Study Block');
+                          setNewAlarmMsg(settings.customReminderMessage || 'Time for focused study.');
+                        }
+                      }}
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    >
+                      <option value="wakeup">Wake-Up Alarm</option>
+                      <option value="sleep">Sleep Reminder</option>
+                      <option value="study">Study Reminder</option>
+                      <option value="work">Work Reminder</option>
+                      <option value="announcement">Announcement</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={newAlarmLabel}
+                      onChange={(e) => setNewAlarmLabel(e.target.value)}
+                      placeholder="Label..."
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      value={newAlarmSnooze}
+                      onChange={(e) => setNewAlarmSnooze(Number(e.target.value) || 5)}
+                      placeholder="Snooze min"
+                      className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono-tabular"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    value={newAlarmMsg}
+                    onChange={(e) => setNewAlarmMsg(e.target.value)}
+                    placeholder="Custom TTS voice message spoken when triggered..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1">
+                      {WEEKDAY_LABELS.map((lbl, idx) => {
+                        const active = newAlarmDays.includes(idx);
+                        return (
+                          <button
+                            key={lbl}
+                            type="button"
+                            onClick={() =>
+                              setNewAlarmDays((prev) =>
+                                prev.includes(idx) ? prev.filter((d) => d !== idx) : [...prev, idx].sort(),
+                              )
+                            }
+                            className={`px-2 py-1 rounded-lg border text-[11px] ${
+                              active ? 'border-sky-400 text-sky-300 bg-sky-500/10' : 'border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {lbl}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="submit"
+                      className="px-3.5 py-2 rounded-xl font-semibold text-slate-950"
+                      style={{ backgroundColor: palette.accent }}
+                    >
+                      Save Schedule
+                    </button>
+                  </div>
+                </form>
+
+                <div className="space-y-2">
+                  {alarms.map((al) => (
+                    <div
+                      key={al.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-slate-800 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-white">
+                          <span className="font-mono-tabular text-sky-300 mr-2">{al.timeLabel}</span>
+                          {al.label}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {al.customVoiceMessage || al.category || 'Daily'} · Snooze {al.snoozeMinutes ?? 5}m
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <input
+                          type="checkbox"
+                          aria-label={`Toggle alarm ${al.label}`}
+                          checked={al.enabled}
+                          onChange={(e) => onToggleAlarm(al.id, e.target.checked)}
+                          className="accent-sky-400 w-4 h-4"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onDeleteAlarm(al.id)}
+                          aria-label={`Delete alarm ${al.label}`}
+                          className="text-slate-400 hover:text-rose-400"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -874,7 +1175,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
               <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-3">
                 <h3 className="text-base font-semibold text-white">
-                  Custom Commands, Notes ({notes.length}) & Reminders ({reminders.length})
+                  Smart Routines, Notes ({notes.length}) & Reminders ({reminders.length})
                 </h3>
                 <div className="space-y-2">
                   {routines.map((r) => (
@@ -884,7 +1185,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     >
                       <div>
                         <div className="font-medium text-white">{r.name}</div>
-                        <div className="text-slate-400 font-mono-tabular">Say &ldquo;Yadu, {r.triggerPhrase}&rdquo;</div>
+                        <div className="text-slate-400 font-mono-tabular">Say &ldquo;Hey Yadu, {r.triggerPhrase}&rdquo;</div>
                       </div>
                       <button
                         type="button"
@@ -909,11 +1210,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <div className="font-medium text-white">{n.title}</div>
                       <div className="text-slate-400">{n.content}</div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteNoteRequest(n)}
-                      className="text-rose-400"
-                    >
+                    <button type="button" onClick={() => onDeleteNoteRequest(n)} className="text-rose-400">
                       Delete
                     </button>
                   </div>
@@ -928,105 +1225,280 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           )}
 
           {section === 'memory' && (
-            <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  Conversation History & Local Memory ({history.length})
-                </h3>
-                <div className="flex items-center gap-3 text-xs">
-                  <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={settings.memoryEnabled}
-                      onChange={(e) => onUpdateSettings({ memoryEnabled: e.target.checked })}
-                      className="accent-sky-400"
-                    />
-                    Memory Active
-                  </label>
-                  {history.length > 0 && (
-                    <button type="button" onClick={onClearHistory} className="text-rose-400">
-                      Clear History
+            <div className="space-y-5">
+              {/* Personal Memory & User Profile */}
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-white">Personal Memory & User Profile</h3>
+                    <p className="text-xs text-slate-400">
+                      Local-only profile & 6-category memory (Profile, Conversation, Knowledge, Behaviour, Task, Episodic).
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={onInstallOwnerPreset}
+                      className="px-3 py-1.5 rounded-xl border border-slate-700 text-slate-200 hover:text-white"
+                    >
+                      Load Owner Profile (Ankit)
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={onResetFreshProfile}
+                      className="px-3 py-1.5 rounded-xl border border-slate-700 text-slate-400 hover:text-white"
+                    >
+                      Fresh Profile
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div>
+                    <label className="block text-slate-400 mb-1">Your Name</label>
+                    <input
+                      type="text"
+                      value={userProfile.name}
+                      onChange={(e) => onUpdateProfile({ ...userProfile, name: e.target.value, updatedAt: Date.now() })}
+                      placeholder="Enter your name..."
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Role / Study Focus</label>
+                    <input
+                      type="text"
+                      value={userProfile.role}
+                      onChange={(e) => onUpdateProfile({ ...userProfile, role: e.target.value, updatedAt: Date.now() })}
+                      placeholder="e.g. CS Engineering Student"
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Skills (comma separated)</label>
+                    <input
+                      type="text"
+                      value={userProfile.skills.join(', ')}
+                      onChange={(e) =>
+                        onUpdateProfile({
+                          ...userProfile,
+                          skills: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                          updatedAt: Date.now(),
+                        })
+                      }
+                      placeholder="Python, JS, DSA..."
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">Projects (comma separated)</label>
+                    <input
+                      type="text"
+                      value={userProfile.projects.join(', ')}
+                      onChange={(e) =>
+                        onUpdateProfile({
+                          ...userProfile,
+                          projects: e.target.value.split(',').map((s) => s.trim()).filter(Boolean),
+                          updatedAt: Date.now(),
+                        })
+                      }
+                      placeholder="Spark KHOJ, Health Heaven..."
+                      className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                    />
+                  </div>
+                </div>
+
+                {pendingMemories.length > 0 && (
+                  <div className="space-y-2 border-t border-slate-800 pt-3">
+                    <div className="text-xs font-semibold text-amber-300">
+                      Pending Memory Suggestions ({pendingMemories.length})
+                    </div>
+                    {pendingMemories.map((sug) => (
+                      <div
+                        key={sug.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 px-3 py-2 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <span className="text-sky-300 font-mono-tabular mr-1.5">[{sug.category}]</span>
+                          <span className="text-white">{sug.content}</span>
+                          <div className="text-[11px] text-slate-400">{sug.reason}</div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onApprovePendingMemory(sug.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300"
+                          >
+                            <Check className="w-3 h-3" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onRejectPendingMemory(sug.id)}
+                            className="px-2.5 py-1 rounded-lg border border-rose-500/30 text-rose-400"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-2 border-t border-slate-800 pt-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="flex flex-wrap gap-1">
+                      {(['all', 'profile', 'knowledge', 'behavior', 'task', 'episodic', 'conversation'] as const).map(
+                        (cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setMemoryCatFilter(cat)}
+                            className={`px-2.5 py-1 rounded-lg border capitalize ${
+                              memoryCatFilter === cat ? 'border-sky-400 text-sky-300' : 'border-slate-800 text-slate-400'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ),
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      value={memorySearch}
+                      onChange={(e) => setMemorySearch(e.target.value)}
+                      placeholder="Filter memories..."
+                      className="rounded-xl border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                    />
+                  </div>
+                  <div className="max-h-[200px] overflow-y-auto space-y-1.5">
+                    {filteredMemories.length === 0 ? (
+                      <p className="text-xs text-slate-500 py-3 text-center">No saved memories in this category.</p>
+                    ) : (
+                      filteredMemories.map((m) => (
+                        <div
+                          key={m.id}
+                          className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 px-3 py-2 text-xs"
+                        >
+                          <div>
+                            <span className="font-mono-tabular text-sky-400 mr-1.5">[{m.category}]</span>
+                            <span className="text-slate-200">{m.content}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => onDeleteMemory(m.id)}
+                            aria-label={`Delete memory ${m.id}`}
+                            className="text-slate-500 hover:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
               </div>
 
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={historySearch}
-                  onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Search conversation history..."
-                  className="w-full rounded-xl border border-slate-800 bg-slate-900 pl-9 pr-3 py-2 text-xs text-white"
-                />
-              </div>
-
-              <div className="max-h-[260px] overflow-y-auto space-y-2">
-                {filteredHistory.length === 0 ? (
-                  <p className="text-xs text-slate-500 py-4 text-center">No saved conversations.</p>
-                ) : (
-                  filteredHistory.map((turn) => (
-                    <div
-                      key={turn.id}
-                      className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 px-3.5 py-2.5 text-xs"
-                    >
-                      <div>
-                        <div className="font-mono-tabular text-slate-400 mb-0.5">
-                          {turn.role === 'user' ? 'Sir' : settings.assistantName} ·{' '}
-                          {new Date(turn.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </div>
-                        <p className="text-slate-200">{turn.text}</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteTurn(turn.id)}
-                        aria-label={`Delete message ${turn.id}`}
-                        className="text-slate-500 hover:text-rose-400"
-                      >
-                        <X className="w-3.5 h-3.5" />
+              <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-base font-semibold text-white flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    Conversation History & Backup ({history.length})
+                  </h3>
+                  <div className="flex items-center gap-3 text-xs">
+                    <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={settings.memoryEnabled}
+                        onChange={(e) => onUpdateSettings({ memoryEnabled: e.target.checked })}
+                        className="accent-sky-400"
+                      />
+                      Memory Active
+                    </label>
+                    {history.length > 0 && (
+                      <button type="button" onClick={onClearHistory} className="text-rose-400">
+                        Clear History
                       </button>
-                    </div>
-                  ))
-                )}
-              </div>
+                    )}
+                  </div>
+                </div>
 
-              <div className="border-t border-slate-800 pt-4 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={onExportBackup}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border border-slate-700 text-slate-200"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Export Backup (.json)
-                </button>
-                <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border border-slate-700 text-slate-200 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  Import Backup
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    type="file"
-                    accept=".json"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const r = new FileReader();
-                      r.onload = () => {
-                        if (typeof r.result === 'string') onImportBackup(r.result);
-                      };
-                      r.readAsText(f);
-                    }}
+                    type="text"
+                    value={historySearch}
+                    onChange={(e) => setHistorySearch(e.target.value)}
+                    placeholder="Search conversation history..."
+                    className="w-full rounded-xl border border-slate-800 bg-slate-900 pl-9 pr-3 py-2 text-xs text-white"
                   />
-                </label>
-                <button
-                  type="button"
-                  onClick={onClearAllData}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border border-rose-500/40 text-rose-400"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  Clear All Local Data
-                </button>
+                </div>
+
+                <div className="max-h-[220px] overflow-y-auto space-y-2">
+                  {filteredHistory.length === 0 ? (
+                    <p className="text-xs text-slate-500 py-4 text-center">No saved conversations.</p>
+                  ) : (
+                    filteredHistory.map((turn) => (
+                      <div
+                        key={turn.id}
+                        className="flex items-start justify-between gap-2 rounded-xl border border-slate-800 px-3.5 py-2.5 text-xs"
+                      >
+                        <div>
+                          <div className="font-mono-tabular text-slate-400 mb-0.5">
+                            {turn.role === 'user' ? userProfile.name || 'You' : settings.assistantName} ·{' '}
+                            {new Date(turn.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                          <p className="text-slate-200">{turn.text}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTurn(turn.id)}
+                          aria-label={`Delete message ${turn.id}`}
+                          className="text-slate-500 hover:text-rose-400"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+
+                <div className="border-t border-slate-800 pt-4 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onExportBackup}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border border-slate-700 text-slate-200"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export Backup (.json)
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border border-slate-700 text-slate-200 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5" />
+                    Import Backup
+                    <input
+                      type="file"
+                      accept=".json"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const r = new FileReader();
+                        r.onload = () => {
+                          if (typeof r.result === 'string') onImportBackup(r.result);
+                        };
+                        r.readAsText(f);
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={onClearAllData}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs border border-rose-500/40 text-rose-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Clear All Local Data
+                  </button>
+                </div>
               </div>
             </div>
           )}
@@ -1036,10 +1508,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h3 className="text-base font-semibold text-white">
-                    Native Android Kotlin Project (Siri UI + Voice Fixes)
+                    Native Android Kotlin Project (YADU AI)
                   </h3>
                   <p className="text-xs text-slate-400 mt-1">
-                    Updated `android-yadu/` codebase. Download the ZIP and commit to `ankitdevlopersource/Yadu-personal-AI-assistant` to build a fresh APK via GitHub Actions.
+                    Updated `android-yadu/` codebase. Download the ZIP and commit to `ankitdevlopersource/Yadu-personal-AI-assistant` to build a fresh APK/AAB via GitHub Actions.
                   </p>
                 </div>
                 <a
@@ -1073,9 +1545,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ))}
                   </div>
                   <div className="lg:col-span-8 rounded-2xl border border-slate-800 bg-[#03060d] p-4 max-h-[380px] overflow-auto">
-                    <pre className="text-xs font-mono-tabular text-slate-200 whitespace-pre">
-                      {androidCode}
-                    </pre>
+                    <pre className="text-xs font-mono-tabular text-slate-200 whitespace-pre">{androidCode}</pre>
                   </div>
                 </div>
               ) : (
@@ -1085,6 +1555,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )}
             </div>
           )}
+
+          {/* Very Last Settings Card: Developer Information */}
+          <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 space-y-1.5">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Developer Information
+            </div>
+            <div className="text-sm font-semibold text-white">Ankit Yadav</div>
+            <div className="text-xs" style={{ color: palette.accent }}>
+              Founder & Lead Developer · YADU AI (Yadu)
+            </div>
+            <div className="text-xs text-slate-400">
+              Personal AI Voice Assistant · Local-First AI · Open-Weight Models · Android
+            </div>
+          </div>
         </div>
       </div>
     </div>

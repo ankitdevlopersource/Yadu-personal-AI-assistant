@@ -1,13 +1,17 @@
-import { evaluateMathExpression, parseAndConvertText } from './mathAndUnits';
-import type { BrainContext, BrainOutput, ContactItem } from './types';
+import { parseAndConvertText, solveSmartMath } from './mathAndUnits';
+import { retrieveRelevantMemories } from './memoryEngine';
+import type { BrainContext, BrainOutput, ContactItem, YaduSettings } from './types';
 
 export const DEVELOPER_INFO = {
+  appName: 'YADU AI',
+  assistantName: 'Yadu',
   name: 'Ankit Yadav',
+  role: 'Founder & Lead Developer',
   origin: 'Nawada district, Bihar, India',
   replyHindi:
-    'Mujhe Ankit Yadav ne develop kiya hai. Woh ek smart aur genius developer hain, jo Bihar ke Nawada district se hain.',
+    'Mujhe Ankit Yadav ne develop kiya hai. Main YADU AI (Yadu) hoon — ek local-first personal AI voice assistant, jo offline aur open-weight Android architecture par kaam karta hai.',
   replyEnglish:
-    'I was developed by Ankit Yadav, a smart and talented developer from Nawada district, Bihar, India.',
+    'I am Yadu (YADU AI), developed by Ankit Yadav from Nawada district, Bihar, India — built as a local-first personal AI voice assistant.',
 };
 
 const HINGLISH_MARKERS = [
@@ -55,25 +59,25 @@ const HINGLISH_MARKERS = [
 ];
 
 const JOKES_EN = [
-  'Why do programmers prefer dark mode? Because light attracts bugs, Sir.',
+  'Why do programmers prefer dark mode? Because light attracts bugs.',
   'I asked my local database for a joke about RAM, but it forgot it after a reboot.',
   'Why was the JavaScript developer sad? Because they did not Node how to Express themselves.',
 ];
 
 const JOKES_HI = [
-  'Teacher: Tumhare paper mein zero kyun aaya? Student: Sir, zero ki value Aryabhata ne di thi, maine sirf respect dikhayi hai!',
+  'Teacher: Tumhare paper mein zero kyun aaya? Student: Zero ki value Aryabhata ne di thi, maine sirf respect dikhayi hai!',
   'Ek developer ne dost se kaha: Meri zindagi mein bugs hi bugs hain. Dost bola: Compiler badal ke dekh, life nahi!',
-  'Sir, ek coffee aur ek offline AI mein kya common hai? Dono bina internet ke bhi dimaag tezz chalate hain!',
+  'Ek coffee aur ek offline AI mein kya common hai? Dono bina internet ke bhi dimaag tezz chalate hain!',
 ];
 
 const MOTIVATION_EN = [
-  'Every great system is built one clean module at a time, Sir. Stay focused and keep shipping.',
-  'Discipline beats motivation when the task gets tough. Take one small step right now, Sir.',
+  'Every great system is built one clean module at a time. Stay focused and keep shipping.',
+  'Discipline beats motivation when the task gets tough. Take one small step right now.',
 ];
 
 const MOTIVATION_HI = [
-  'Sir, har badi safalta chhote aur lagatar kadmon se banti hai. Aaj ka focus kal ki jeet banega.',
-  'Sapne wahi sach hote hain jinke liye aap bina ruke kaam karte hain, Sir.',
+  'Har badi safalta chhote aur lagatar kadmon se banti hai. Aaj ka focus kal ki jeet banega.',
+  'Sapne wahi sach hote hain jinke liye aap bina ruke lagatar kaam karte hain.',
 ];
 
 const APP_CATALOG: Array<{ aliases: string[]; appName: string; url?: string }> = [
@@ -121,8 +125,12 @@ export function stripWakeWord(
   wakeWord: string,
 ): { matchedWakeWord: boolean; remainder: string } {
   const trimmed = rawInput.trim();
-  const normalizedWake = wakeWord.trim().toLowerCase() || 'yadu';
-  const escaped = normalizedWake.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const baseWake =
+    wakeWord
+      .trim()
+      .toLowerCase()
+      .replace(/^(?:hey|ok|hi|hello)\s+/i, '') || 'yadu';
+  const escaped = baseWake.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const pattern = new RegExp(`^(?:hey\\s+|ok\\s+|hi\\s+|hello\\s+)?${escaped}[,!?.:\\s]*`, 'i');
   const match = trimmed.match(pattern);
   if (!match) {
@@ -136,10 +144,30 @@ export function findMatchingContacts(contacts: ContactItem[], rawQuery: string):
   const q = rawQuery.trim().toLowerCase();
   if (!q) return [];
   return contacts.filter((c) => {
+    if (c.enabled === false) return false;
     if (c.name.toLowerCase() === q) return true;
     if (c.name.toLowerCase().includes(q)) return true;
+    if (c.nickname && (c.nickname.toLowerCase() === q || c.nickname.toLowerCase().includes(q))) {
+      return true;
+    }
+    if (c.phone.replace(/\s+/g, '').includes(q.replace(/\s+/g, ''))) return true;
     return c.aliases.some((a) => a.toLowerCase() === q || q.includes(a.toLowerCase()));
   });
+}
+
+function formatWithTone(
+  baseText: string,
+  settings: YaduSettings,
+  userName?: string,
+): string {
+  const cleanName = userName?.trim();
+  if (settings.personality === 'respectful' && !/\bSir\b/i.test(baseText)) {
+    return `${baseText.replace(/[.]$/, '')}, Sir.`;
+  }
+  if (settings.personality === 'friendly' && cleanName && !baseText.includes(cleanName)) {
+    return `${baseText}`;
+  }
+  return baseText;
 }
 
 function extractPhoneDigits(text: string): string | null {
@@ -149,7 +177,7 @@ function extractPhoneDigits(text: string): string | null {
 
 function extractCallTarget(query: string): string {
   const cleaned = query
-    .replace(/\b(please|kindly|can you|yadu|hey yadu|ko|se|baat|karwani|hai|lagao|laga|do|karo|phone|call|dial|my|the)\b/gi, ' ')
+    .replace(/\b(please|kindly|can you|yadu|hey yadu|hello yadu|ko|se|baat|karwani|hai|lagao|laga|do|karo|phone|call|dial|my|the)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned;
@@ -157,7 +185,7 @@ function extractCallTarget(query: string): string {
 
 function extractWhatsAppTarget(query: string): string {
   const cleaned = query
-    .replace(/\b(yadu|hey yadu|whatsapp|par|pe|per|mein|me|ko|ki|ka|chat|message|msg|bhejo|bhejna|hai|likho|send|open|kholo|mera|meri|to)\b/gi, ' ')
+    .replace(/\b(yadu|hey yadu|hello yadu|whatsapp|par|pe|per|mein|me|ko|ki|ka|chat|message|msg|bhejo|bhejna|hai|likho|send|open|kholo|mera|meri|to)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned;
@@ -187,7 +215,7 @@ function formatDate(now: Date, lang: 'en' | 'hi'): string {
   const m = months[now.getMonth()];
   const y = now.getFullYear();
   const w = days[now.getDay()];
-  return lang === 'hi' ? `Sir, aaj ${d} ${m} ${y} (${w}) hai.` : `Today is ${w}, ${d} ${m} ${y}, Sir.`;
+  return lang === 'hi' ? `Aaj ${d} ${m} ${y} (${w}) hai.` : `Today is ${w}, ${d} ${m} ${y}.`;
 }
 
 function formatTime(now: Date, lang: 'en' | 'hi'): string {
@@ -196,7 +224,7 @@ function formatTime(now: Date, lang: 'en' | 'hi'): string {
     minute: '2-digit',
     hour12: true,
   });
-  return lang === 'hi' ? `Sir, abhi ${timeStr} baj rahe hain.` : `The current time is ${timeStr}, Sir.`;
+  return lang === 'hi' ? `Abhi ${timeStr} baj rahe hain.` : `The current time is ${timeStr}.`;
 }
 
 function parseTimerDurationSeconds(text: string): { seconds: number; label: string } | null {
@@ -214,6 +242,22 @@ function parseTimerDurationSeconds(text: string): { seconds: number; label: stri
     seconds = amount;
   }
   return { seconds, label: `${amount} ${unit}` };
+}
+
+function parseAlarmHourMinute(text: string): { hour: number; minute: number; label: string } {
+  const m = text.toLowerCase().match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+  if (!m) return { hour: 7, minute: 0, label: '07:00 AM' };
+  let hour = parseInt(m[1], 10);
+  const minute = m[2] ? parseInt(m[2], 10) : 0;
+  const mer = (m[3] || '').toLowerCase();
+  if (mer === 'pm' && hour >= 1 && hour <= 11) hour += 12;
+  if (mer === 'am' && hour === 12) hour = 0;
+  hour = Math.max(0, Math.min(23, hour));
+  const minClamped = Math.max(0, Math.min(59, minute));
+  const h12 = hour % 12 === 0 ? 12 : hour % 12;
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const label = `${String(h12).padStart(2, '0')}:${String(minClamped).padStart(2, '0')} ${ampm}`;
+  return { hour, minute: minClamped, label };
 }
 
 export function cleanSpeechArtifacts(raw: string): string {
@@ -251,14 +295,23 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   const { matchedWakeWord, remainder } = stripWakeWord(trimmed, ctx.settings.wakeWord);
   const query = remainder || trimmed;
   const lower = query.toLowerCase();
-  const lang = detectLanguage(trimmed, ctx.settings.language);
-  const assistantName = ctx.settings.assistantName || 'YADU';
+  const lang = detectLanguage(
+    trimmed,
+    ctx.settings.language === 'auto' && ctx.userProfile?.preferredLanguage
+      ? ctx.userProfile.preferredLanguage
+      : ctx.settings.language,
+  );
+  const assistantName = ctx.settings.assistantName || 'Yadu';
+  const userName = ctx.userProfile?.name;
   const histLen = ctx.history.length;
+  const effectiveOnline = ctx.isOnline && !ctx.settings.offlineOnlyMode;
+
+  const toneReply = (text: string) => formatWithTone(text, ctx.settings, userName);
 
   // 0. Handle Multi-Turn Pending Flows First (Calling & WhatsApp)
   if (ctx.pendingFlow) {
     if (isNegative(lower)) {
-      const msg = lang === 'hi' ? 'Theek hai Sir, action cancel kar diya gaya hai.' : 'Cancelled, Sir.';
+      const msg = toneReply(lang === 'hi' ? 'Theek hai, action cancel kar diya gaya hai.' : 'Cancelled.');
       return {
         intent: 'flow_cancelled',
         language: lang,
@@ -290,7 +343,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       const picked = findMatchingContacts(ctx.pendingFlow.matches, query);
       if (picked.length === 1) {
         const contact = picked[0];
-        const msg = `Sir, kya main ${contact.name} ko call kar doon?`;
+        const msg = `Kya main ${contact.name} ko call kar doon?`;
         return {
           intent: 'call_confirm_prompt',
           language: 'hi',
@@ -317,7 +370,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       if (picked.length === 1) {
         const contact = picked[0];
         if (ctx.pendingFlow.draftMessage) {
-          const msg = `Sir, ${contact.name} ko ye message bhejna hai: ${ctx.pendingFlow.draftMessage}. Kya main ise WhatsApp par bhej doon?`;
+          const msg = `${contact.name} ko ye message bhejna hai: ${ctx.pendingFlow.draftMessage}. Kya main ise WhatsApp par bhej doon?`;
           return {
             intent: 'whatsapp_confirm_prompt',
             language: 'hi',
@@ -341,7 +394,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
             ],
           };
         }
-        const msg = 'Sir, kya message bhejna hai?';
+        const msg = `${contact.name} ko kya message bhejna hai?`;
         return {
           intent: 'whatsapp_ask_message',
           language: 'hi',
@@ -356,7 +409,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     if (ctx.pendingFlow.type === 'whatsapp_await_message') {
       const contact = ctx.pendingFlow.contact;
       const message = query;
-      const msg = `Sir, ${contact.name} ko ye message bhejna hai: ${message}. Kya main ise WhatsApp par bhej doon?`;
+      const msg = `${contact.name} ko ye message bhejna hai: ${message}. Kya main ise WhatsApp par bhej doon?`;
       return {
         intent: 'whatsapp_confirm_prompt',
         language: 'hi',
@@ -380,7 +433,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     if (ctx.pendingFlow.type === 'whatsapp_confirm_send') {
       if (isAffirmative(lower)) {
         const { contact, message } = ctx.pendingFlow;
-        const msg = `Opening WhatsApp conversation with ${contact.name} with your prepared message, Sir. Please tap Send in WhatsApp to complete delivery.`;
+        const msg = `Opening WhatsApp conversation with ${contact.name} with your prepared message. Please tap Send in WhatsApp to complete delivery.`;
         return {
           intent: 'whatsapp_open_prepared',
           language: lang,
@@ -394,13 +447,14 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
   }
 
-  // 1. Pure wake word ("Yadu" / "Hey Yadu")
+  // 1. Pure wake word ("Hey Yadu" / "Yadu")
   if (matchedWakeWord && remainder.length === 0) {
+    const greeting = ctx.settings.preferredGreeting?.trim() || "Yes, I'm listening.";
     return {
       intent: 'wake_word',
       language: lang,
-      replyText: "Yes Sir, I'm listening.",
-      speechText: "Yes Sir, I'm listening.",
+      replyText: greeting,
+      speechText: greeting,
       nextPendingFlow: null,
       sideEffects: [{ type: 'wake_only' }],
       actionSummary: 'Wake word activated',
@@ -421,20 +475,58 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       speechText: reply,
       nextPendingFlow: null,
       sideEffects: [],
-      actionSummary: 'Local identity record',
+      actionSummary: 'Developer identity record',
     };
   }
 
-  // 3. Automation Routines
+  // 3. Personal Memory & Profile Queries (100% local & offline)
+  if (
+    /\b(what\s+do\s+you\s+remember|mere\s+baare\s+mein|my\s+profile|my\s+projects|my\s+skills|remember\s+about\s+me)\b/.test(
+      lower,
+    )
+  ) {
+    if (!ctx.settings.memoryEnabled) {
+      const msg = 'Personal Memory is currently disabled in Settings.';
+      return { intent: 'memory_disabled', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
+    }
+    const memories = ctx.memories || [];
+    const relevant = retrieveRelevantMemories(query, memories, 4);
+    const prof = ctx.userProfile;
+    const summaryParts: string[] = [];
+    if (prof?.name) summaryParts.push(`Name: ${prof.name}${prof.role ? ` (${prof.role})` : ''}`);
+    if (prof?.projects?.length) summaryParts.push(`Projects: ${prof.projects.join(', ')}`);
+    if (prof?.skills?.length) summaryParts.push(`Skills: ${prof.skills.slice(0, 6).join(', ')}`);
+    if (relevant.length > 0 && summaryParts.length === 0) {
+      summaryParts.push(relevant.map((m) => m.content).join(' '));
+    }
+    const msg =
+      summaryParts.length > 0
+        ? lang === 'hi'
+          ? `Mere local memory mein ye saved hai: ${summaryParts.join(' · ')}.`
+          : `Here is what I remember locally: ${summaryParts.join(' · ')}.`
+        : lang === 'hi'
+          ? 'Abhi koi personal memory saved nahi hai. Aap Settings → Memory mein profile add ya approve kar sakte hain.'
+          : 'No personal memories saved yet. You can add or approve memories in Settings.';
+    return {
+      intent: 'memory_recall',
+      language: lang,
+      replyText: msg,
+      speechText: msg,
+      nextPendingFlow: null,
+      sideEffects: [],
+      actionSummary: `${memories.length} local memories active`,
+    };
+  }
+
+  // 4. Automation Routines
   for (const routine of ctx.routines) {
     if (!routine.enabled) continue;
     const trigger = routine.triggerPhrase.toLowerCase().trim();
     const rName = routine.name.toLowerCase().trim();
     if (lower === trigger || lower === rName || lower.includes(trigger) || lower.includes(rName)) {
-      const msg =
-        lang === 'hi'
-          ? `${routine.name} activate kar raha hoon, Sir.`
-          : `Activating ${routine.name}, Sir.`;
+      const msg = toneReply(
+        lang === 'hi' ? `${routine.name} activate kar raha hoon.` : `Activating ${routine.name}.`,
+      );
       return {
         intent: 'automation_routine',
         language: lang,
@@ -447,13 +539,13 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
   }
 
-  // 4. WhatsApp Voice Control (Check before generic app launcher!)
+  // 5. WhatsApp Voice Control (Check before generic app launcher!)
   if (
     /whatsapp/.test(lower) ||
     (/\b(message|msg)\b/.test(lower) && /\b(bhejo|bhejna|likho|send)\b/.test(lower))
   ) {
     if (!ctx.settings.permissions.whatsapp) {
-      const msg = 'WhatsApp permission is turned off in Settings, Sir. Enable WhatsApp permission to send messages or open chats.';
+      const msg = toneReply('WhatsApp permission is turned off in Settings. Enable WhatsApp permission to send messages or open chats.');
       return {
         intent: 'permission_required',
         language: lang,
@@ -466,7 +558,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     if (!ctx.device.whatsappInstalled) {
-      const msg = 'WhatsApp is not installed on this device, Sir.';
+      const msg = toneReply('WhatsApp is not installed on this device.');
       return {
         intent: 'whatsapp_not_installed',
         language: lang,
@@ -479,7 +571,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     if (/^(?:mera\s+|open\s+|my\s+)?whatsapp\s*(?:kholo|open|chalao|karo)?$/i.test(query) || /^(?:open|launch|start)\s+(?:my\s+)?whatsapp$/i.test(query)) {
       if (!ctx.settings.permissions.appLaunch) {
-        const msg = 'App & website launch permission is disabled in Settings, Sir.';
+        const msg = toneReply('App & website launch permission is disabled in Settings.');
         return {
           intent: 'permission_required',
           language: lang,
@@ -502,7 +594,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     if (!ctx.settings.permissions.contacts) {
-      const msg = 'Contacts permission is disabled in Settings, Sir. Please allow Contacts access so I can find WhatsApp recipients.';
+      const msg = toneReply('Contacts permission is disabled in Settings. Please allow Contacts access so I can find WhatsApp recipients.');
       return {
         intent: 'permission_required',
         language: lang,
@@ -519,8 +611,8 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     if (matches.length === 0) {
       const msg = targetName
-        ? `Sir, "${targetName}" contacts mein nahi mila. Please contact name check karein.`
-        : 'Sir, kisko WhatsApp message bhejna hai?';
+        ? `"${targetName}" contacts mein nahi mila. Please contact name ya trusted contacts check karein.`
+        : 'Kisko WhatsApp message bhejna hai?';
       return {
         intent: 'whatsapp_contact_not_found',
         language: 'hi',
@@ -533,7 +625,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     if (matches.length > 1) {
       const names = matches.map((m) => m.name).join(' ya ');
-      const msg = `Sir, contacts mein ${matches.length} naam mile: ${names}. Kisko message bhejna hai?`;
+      const msg = `Contacts mein ${matches.length} naam mile: ${names}. Kisko message bhejna hai?`;
       return {
         intent: 'whatsapp_disambiguate',
         language: 'hi',
@@ -546,7 +638,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     const contact = matches[0];
     if (/\bchat\b/.test(lower) && !/\b(message|bhejo|likho|send)\b/.test(lower)) {
-      const msg = `Opening ${contact.name}'s WhatsApp chat, Sir.`;
+      const msg = toneReply(`Opening ${contact.name}'s WhatsApp chat.`);
       return {
         intent: 'whatsapp_open_chat',
         language: lang,
@@ -558,7 +650,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
 
-    const msg = 'Sir, kya message bhejna hai?';
+    const msg = `${contact.name} ko kya message bhejna hai?`;
     return {
       intent: 'whatsapp_ask_message',
       language: 'hi',
@@ -569,13 +661,13 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 5. Complete Voice Calling System
+  // 6. Complete Voice Calling System (Trusted Contacts + Confirmation)
   if (
     /\b(call|phone|dialer|dial|baat\s+karwani)\b/.test(lower) ||
     (/contacts\s+(?:mein|me|in)/.test(lower) && /\b(search|find|dhundho)\b/.test(lower))
   ) {
     if (/\bdialer\s+(?:kholo|open)\b/.test(lower) || /^open\s+dialer$/.test(lower)) {
-      const msg = 'Opening the phone dialer, Sir.';
+      const msg = toneReply('Opening the phone dialer.');
       return {
         intent: 'open_dialer',
         language: lang,
@@ -588,7 +680,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     if (!ctx.device.simAvailable) {
-      const msg = 'No active SIM card or cellular network detected, Sir. Cannot place a call right now.';
+      const msg = toneReply('No active SIM card or cellular network detected. Cannot place a call right now.');
       return {
         intent: 'call_no_sim',
         language: lang,
@@ -601,7 +693,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     if (!ctx.settings.permissions.contacts || !ctx.settings.permissions.phoneCall) {
       const missingPerm = !ctx.settings.permissions.phoneCall ? 'phoneCall' : 'contacts';
-      const msg = 'Contacts or Phone Call permission is turned off in Settings, Sir. Enable permissions to use voice calling.';
+      const msg = toneReply('Contacts or Phone Call permission is turned off in Settings. Enable permissions to use voice calling.');
       return {
         intent: 'permission_required',
         language: lang,
@@ -620,17 +712,17 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
         .trim();
       const hits = findMatchingContacts(ctx.contacts, q);
       if (hits.length === 0) {
-        const msg = `No contact matching "${q}" found, Sir.`;
+        const msg = toneReply(`No trusted contact matching "${q}" found.`);
         return { intent: 'contact_search_empty', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
       }
       const list = hits.map((h) => `${h.name} (${h.phone})`).join(', ');
-      const msg = `Found ${hits.length} contact(s), Sir: ${list}.`;
+      const msg = toneReply(`Found ${hits.length} contact(s): ${list}.`);
       return { intent: 'contact_search_result', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
     }
 
     const phoneNum = extractPhoneDigits(query);
     if (phoneNum) {
-      const msg = `Sir, kya main ${phoneNum} par call kar doon?`;
+      const msg = `Kya main ${phoneNum} par call kar doon?`;
       return {
         intent: 'call_confirm_prompt',
         language: 'hi',
@@ -655,8 +747,8 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     const matches = findMatchingContacts(ctx.contacts, targetName);
     if (matches.length === 0) {
       const msg = targetName
-        ? `Sir, "${targetName}" contacts mein nahi mila.`
-        : 'Sir, kisko call karna hai?';
+        ? `"${targetName}" trusted contacts mein nahi mila. Settings → Trusted Contacts mein check karein.`
+        : 'Kisko call karna hai?';
       return {
         intent: 'call_contact_not_found',
         language: 'hi',
@@ -669,7 +761,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     if (matches.length > 1) {
       const names = matches.map((m) => m.name).join(' ya ');
-      const msg = `Sir, contacts mein ${matches.length} naam mile: ${names}. Kisko call karoon?`;
+      const msg = `Contacts mein ${matches.length} naam mile: ${names}. Kisko call karoon?`;
       return {
         intent: 'call_disambiguate',
         language: 'hi',
@@ -681,7 +773,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
 
     const contact = matches[0];
-    const msg = `Sir, kya main ${contact.name} ko call kar doon?`;
+    const msg = `Kya main ${contact.name} (${contact.phone}) ko call kar doon?`;
     return {
       intent: 'call_confirm_prompt',
       language: 'hi',
@@ -702,42 +794,108 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 6. Greetings, Thanks & Capabilities
+  // 7. Greetings, Thanks & Capabilities
   if (/^(hi|hello|hey|namaste|good morning|good afternoon|good evening)\b/.test(lower)) {
     if (lower.includes('good morning')) {
-      const msg = 'Good morning Sir! Have a productive day.';
+      const msg = toneReply(
+        userName ? `Good morning ${userName}! Have a productive day.` : 'Good morning! Have a productive day.',
+      );
       return { intent: 'greeting', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
     }
     const greetings =
       lang === 'hi'
-        ? [`Namaste Sir! Main ${assistantName} hoon. Bataiye kya karna hai?`, `Hello Sir! Main sun raha hoon.`]
-        : [`At your service, Sir.`, `Hello Sir. ${assistantName} is ready.`];
+        ? [
+            `Namaste${userName ? ` ${userName}` : ''}! Main ${assistantName} hoon. Bataiye kya karna hai?`,
+            `Hello${userName ? ` ${userName}` : ''}! Main sun raha hoon.`,
+          ]
+        : [
+            ctx.settings.preferredGreeting || `Hello${userName ? ` ${userName}` : ''}. ${assistantName} is ready.`,
+            `${assistantName} is ready. How can I help?`,
+          ];
     const msg = pickVaried(greetings, histLen);
     return { intent: 'greeting', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
   if (/what\s+can\s+you\s+do|your\s+features|kya\s+kar\s+sakte/.test(lower)) {
-    const msg =
+    const msg = toneReply(
       lang === 'hi'
-        ? 'Sir, main bina kisi AI API ke YouTube search aur apps khol sakta hoon, call aur WhatsApp prepare kar sakta hoon, reminders, timers, weather, flashlight aur maths solve kar sakta hoon.'
-        : 'I can open apps, search YouTube and Google, call contacts, prepare WhatsApp messages, set timers and reminders, check weather, calculate math, and work offline—without any cloud AI API, Sir.';
+        ? `Main ${assistantName} hoon — bina kisi cloud AI API ke apps khol sakta hoon, trusted contacts ko call aur WhatsApp prepare kar sakta hoon, personal memory yaad rakh sakta hoon, smart alarms/sleep reminders set kar sakta hoon, aur calculus/algebra maths solve kar sakta hoon.`
+        : `I am ${assistantName}. Without any cloud AI API, I can launch apps, call trusted contacts, prepare WhatsApp messages, manage personal memory, schedule voice alarms & sleep reminders, and solve arithmetic, algebra, and calculus.`,
+    );
     return { intent: 'capabilities', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
   if (/\b(thank\s+you|thanks|shukriya|dhanyavaad)\b/.test(lower)) {
-    const msg = lang === 'hi' ? 'Aapka swagat hai, Sir!' : "You're welcome, Sir.";
+    const msg = toneReply(lang === 'hi' ? 'Aapka swagat hai!' : "You're welcome.");
     return { intent: 'thanks', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
   if (/kaise ho|how are you|kya haal/.test(lower)) {
-    const msg = 'Main bilkul theek hoon Sir. Aap bataiye, aaj main aapki kya help kar sakta hoon?';
+    const msg = toneReply('Main bilkul theek hoon! Aap bataiye, aaj main aapki kya help kar sakta hoon?');
     return { intent: 'smalltalk_status', language: 'hi', replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
-  // 7. Relative Reminders & Explicit Reminders
+  // 8. Sleep Reminder, Study Reminder & Custom Alarms
+  if (/(?:sleep\s+reminder|study\s+reminder|work\s+reminder|wake\s*up\s+alarm|\balarm\b)/.test(lower)) {
+    if (!ctx.settings.permissions.notifications) {
+      const msg = toneReply('Timers & Alert notifications permission is disabled in Settings.');
+      return {
+        intent: 'permission_required',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        missingPermission: 'notifications',
+      };
+    }
+    const parsedTime = parseAlarmHourMinute(lower);
+    const isSleep = /sleep/.test(lower);
+    const isStudy = /study/.test(lower);
+    const isWork = /work/.test(lower);
+    const category = isSleep ? 'sleep' : isStudy ? 'study' : isWork ? 'work' : 'wakeup';
+    const label = isSleep
+      ? 'Sleep Reminder'
+      : isStudy
+        ? 'Study Reminder'
+        : isWork
+          ? 'Work Reminder'
+          : 'Voice Alarm';
+    const customVoiceMessage = isSleep
+      ? ctx.settings.customSleepMessage
+      : isStudy || isWork
+        ? ctx.settings.customReminderMessage
+        : ctx.settings.customWakeupMessage;
+    const msg = toneReply(
+      lang === 'hi'
+        ? `${label} ${parsedTime.label} ke liye set kar diya hai.`
+        : `${label} set for ${parsedTime.label}.`,
+    );
+    return {
+      intent: 'set_alarm',
+      language: lang,
+      replyText: msg,
+      speechText: msg,
+      nextPendingFlow: null,
+      sideEffects: [
+        {
+          type: 'add_alarm',
+          timeLabel: parsedTime.label,
+          hour: parsedTime.hour,
+          minute: parsedTime.minute,
+          label,
+          category,
+          customVoiceMessage,
+        },
+      ],
+      actionSummary: `${label}: ${parsedTime.label}`,
+    };
+  }
+
+  // 9. Relative Reminders
   if (/yaad\s+dilana|remind\s+me|reminder/.test(lower)) {
     if (!ctx.settings.permissions.notifications) {
-      const msg = 'Timers & Alert notifications permission is disabled in Settings, Sir.';
+      const msg = toneReply('Timers & Alert notifications permission is disabled in Settings.');
       return {
         intent: 'permission_required',
         language: lang,
@@ -750,10 +908,11 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
     const duration = parseTimerDurationSeconds(lower);
     if (duration) {
-      const msg =
+      const msg = toneReply(
         lang === 'hi'
-          ? `Theek hai Sir, ${duration.label} baad ka reminder aur timer set kar diya hai.`
-          : `Reminder and timer set for ${duration.label} from now, Sir.`;
+          ? `Theek hai, ${duration.label} baad ka reminder aur timer set kar diya hai.`
+          : `Reminder and timer set for ${duration.label} from now.`,
+      );
       return {
         intent: 'set_reminder_timer',
         language: lang,
@@ -768,7 +927,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
     const title = query.replace(/^(?:remind\s+me\s+(?:to\s+)?|mujhe\s+|yaad\s+dilana)/gi, '').trim() || query;
-    const msg = `Reminder saved for "${title}", Sir.`;
+    const msg = toneReply(`Reminder saved for "${title}".`);
     return {
       intent: 'create_reminder',
       language: lang,
@@ -780,25 +939,25 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 8. Date & Time
+  // 10. Date & Time
   if (/\b(date|tarikh|tareekh|din)\b/.test(lower) && !/update/.test(lower)) {
-    const msg = formatDate(now, lang);
+    const msg = toneReply(formatDate(now, lang));
     return { intent: 'get_date', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
   if (/\b(time|samay|baje)\b/.test(lower) && !/timer/.test(lower)) {
-    const msg = formatTime(now, lang);
+    const msg = toneReply(formatTime(now, lang));
     return { intent: 'get_time', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
-  // 9. Timers & Alarms
+  // 11. Timers
   if (/\b(cancel|stop|band)\b.*\btimer/.test(lower)) {
-    const msg = 'All active timers stopped, Sir.';
+    const msg = toneReply('All active timers stopped.');
     return { intent: 'stop_timers', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [{ type: 'stop_timers' }] };
   }
 
   if (/\btimer\b/.test(lower)) {
     if (!ctx.settings.permissions.notifications) {
-      const msg = 'Timers & Alert notifications permission is disabled in Settings, Sir.';
+      const msg = toneReply('Timers & Alert notifications permission is disabled in Settings.');
       return {
         intent: 'permission_required',
         language: lang,
@@ -811,10 +970,9 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
     const parsed = parseTimerDurationSeconds(lower);
     if (parsed) {
-      const msg =
-        lang === 'hi'
-          ? `Sir, ${parsed.label} ka timer set kar diya hai.`
-          : `Timer set for ${parsed.label}, Sir.`;
+      const msg = toneReply(
+        lang === 'hi' ? `${parsed.label} ka timer set kar diya hai.` : `Timer set for ${parsed.label}.`,
+      );
       return {
         intent: 'set_timer',
         language: lang,
@@ -827,40 +985,12 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
   }
 
-  if (/\balarm\b/.test(lower)) {
-    if (!ctx.settings.permissions.notifications) {
-      const msg = 'Timers & Alert notifications permission is disabled in Settings, Sir.';
-      return {
-        intent: 'permission_required',
-        language: lang,
-        replyText: msg,
-        speechText: msg,
-        nextPendingFlow: null,
-        sideEffects: [],
-        missingPermission: 'notifications',
-      };
-    }
-    const timeMatch = lower.match(/(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)/i);
-    const timeLabel = timeMatch ? timeMatch[1].toUpperCase() : '07:00 AM';
-    const msg = `Alarm set for ${timeLabel}, Sir.`;
-    return {
-      intent: 'set_alarm',
-      language: lang,
-      replyText: msg,
-      speechText: msg,
-      nextPendingFlow: null,
-      sideEffects: [{ type: 'add_alarm', timeLabel, label: 'Voice Alarm' }],
-      actionSummary: `Alarm: ${timeLabel}`,
-    };
-  }
-
-  // 10. Phone System Controls
+  // 12. Phone System Controls
   if (/flashlight|torch/.test(lower)) {
     const turnOn = !/\b(off|band|disable)\b/.test(lower);
-    const msg =
-      lang === 'hi'
-        ? `Sir, flashlight ${turnOn ? 'on' : 'off'} kar di hai.`
-        : `Flashlight turned ${turnOn ? 'on' : 'off'}, Sir.`;
+    const msg = toneReply(
+      lang === 'hi' ? `Flashlight ${turnOn ? 'on' : 'off'} kar di hai.` : `Flashlight turned ${turnOn ? 'on' : 'off'}.`,
+    );
     return {
       intent: 'device_flashlight',
       language: lang,
@@ -874,10 +1004,11 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
   if (/battery|charge|charging/.test(lower)) {
     const status = ctx.device.batteryCharging ? 'charging' : 'on battery';
-    const msg =
+    const msg = toneReply(
       lang === 'hi'
-        ? `Sir, aapke phone ki battery ${ctx.device.batteryLevel}% hai (${status}).`
-        : `Battery level is ${ctx.device.batteryLevel}% (${status}), Sir.`;
+        ? `Aapke phone ki battery ${ctx.device.batteryLevel}% hai (${status}).`
+        : `Battery level is ${ctx.device.batteryLevel}% (${status}).`,
+    );
     return { intent: 'device_battery', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
   }
 
@@ -886,7 +1017,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     const down = /down|kam|decrease|low|mute/.test(lower);
     const delta = up ? 15 : down ? -15 : 0;
     const nextVol = Math.max(0, Math.min(100, ctx.device.volume + delta));
-    const msg = delta === 0 ? `Volume is at ${ctx.device.volume}%, Sir.` : `Volume set to ${nextVol}%, Sir.`;
+    const msg = toneReply(delta === 0 ? `Volume is at ${ctx.device.volume}%.` : `Volume set to ${nextVol}%.`);
     return {
       intent: 'device_volume',
       language: lang,
@@ -897,7 +1028,34 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 11. Online Searches (Zero AI API, handles compound voice phrases)
+  // 13. Deterministic Smart Math & Unit Conversions (Always offline, zero LLM tokens)
+  const conversion = parseAndConvertText(query);
+  if (conversion) {
+    const msg = toneReply(`${conversion.formatted}.`);
+    return { intent: 'unit_conversion', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [], actionSummary: 'Offline unit conversion' };
+  }
+
+  const mathSol = solveSmartMath(query);
+  if (mathSol) {
+    const useShort = ctx.settings.responseLength === 'brief';
+    const base = useShort
+      ? `Answer: ${mathSol.shortAnswer}`
+      : lang === 'hi'
+        ? mathSol.explanationHi
+        : mathSol.explanationEn;
+    const msg = toneReply(base);
+    return {
+      intent: `math_${mathSol.category}`,
+      language: lang,
+      replyText: msg,
+      speechText: msg,
+      nextPendingFlow: null,
+      sideEffects: [],
+      actionSummary: `Smart Math (${mathSol.category})`,
+    };
+  }
+
+  // 14. Online Searches (Respects offlineOnlyMode & onlineAccess)
   const hasYouTube = /\b(youtube|you\s*tube|yt)\b/.test(lower);
   const isYoutubeSearch =
     (hasYouTube && /\b(search|play|dhundho|dhundo|dikhao|chalao|bajao|sunao|lectures?|video|songs?|gaana|gana|music|find)\b/.test(lower)) ||
@@ -909,11 +1067,20 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   const isMapsNavigate = /navigate\s+to|directions\s+to/.test(lower);
 
   if (isChromeGoogle || isYoutubeSearch || isWeather || isMapsNavigate) {
-    if (!ctx.settings.permissions.onlineAccess) {
-      const msg =
+    if (ctx.settings.offlineOnlyMode) {
+      const msg = toneReply(
         lang === 'hi'
-          ? 'Sir, Online Search permission Settings mein band hai. Use enable karne ke baad main online search kar sakta hoon.'
-          : 'Online search permission is disabled in Settings, Sir. Enable Online Access to search the web.';
+          ? 'Offline-Only Privacy Mode active hai. Online search ke liye Privacy & Security mein Offline-Only Mode off karein.'
+          : 'Offline-Only Mode is active in Privacy Settings. Disable it to run online searches.',
+      );
+      return { intent: 'offline_only_blocked', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
+    }
+    if (!ctx.settings.permissions.onlineAccess) {
+      const msg = toneReply(
+        lang === 'hi'
+          ? 'Online Search permission Settings mein band hai. Use enable karne ke baad main online search kar sakta hoon.'
+          : 'Online search permission is disabled in Settings. Enable Online Access to search the web.',
+      );
       return {
         intent: 'permission_required',
         language: lang,
@@ -925,17 +1092,18 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       };
     }
 
-    if (!ctx.isOnline) {
-      const msg =
+    if (!effectiveOnline) {
+      const msg = toneReply(
         lang === 'hi'
-          ? 'Sir, abhi device Offline Mode mein hai. Internet connect hone par main online search kar sakta hoon.'
-          : 'You are currently in Offline Mode, Sir. Connect to the internet to run online searches.';
+          ? 'Abhi device Offline Mode mein hai. Internet connect hone par main online search kar sakta hoon.'
+          : 'You are currently in Offline Mode. Connect to the internet to run online searches.',
+      );
       return { intent: 'online_unavailable', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
     }
 
     if (isYoutubeSearch) {
       if (!ctx.settings.permissions.appLaunch) {
-        const msg = 'App & website launch permission is disabled in Settings, Sir.';
+        const msg = toneReply('App & website launch permission is disabled in Settings.');
         return {
           intent: 'permission_required',
           language: lang,
@@ -948,11 +1116,12 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       }
       const cleaned = extractYouTubeSearchQuery(query);
       const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(cleaned)}`;
+      const msg = toneReply(`Searching YouTube for "${cleaned}".`);
       return {
         intent: 'online_youtube',
         language: lang,
-        replyText: `Searching YouTube for "${cleaned}", Sir.`,
-        speechText: `Searching YouTube for ${cleaned}, Sir.`,
+        replyText: msg,
+        speechText: msg,
         nextPendingFlow: null,
         sideEffects: [{ type: 'online_action', request: { type: 'youtube_search', query: cleaned, url } }],
       };
@@ -961,11 +1130,12 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     if (isWeather) {
       const cityMatch = query.match(/(?:in|of|at|ka|ki|for)\s+([a-zA-Z\s]{2,24})/i);
       const city = cityMatch?.[1]?.trim() || 'Nawada';
+      const msg = toneReply(`Checking public weather for ${city}.`);
       return {
         intent: 'online_weather',
         language: lang,
-        replyText: `Checking public weather for ${city}, Sir.`,
-        speechText: `Checking public weather for ${city}, Sir.`,
+        replyText: msg,
+        speechText: msg,
         nextPendingFlow: null,
         sideEffects: [{ type: 'online_action', request: { type: 'weather', query: city } }],
       };
@@ -973,7 +1143,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
 
     if (isMapsNavigate) {
       if (!ctx.settings.permissions.appLaunch) {
-        const msg = 'App & website launch permission is disabled in Settings, Sir.';
+        const msg = toneReply('App & website launch permission is disabled in Settings.');
         return {
           intent: 'permission_required',
           language: lang,
@@ -986,18 +1156,19 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
       }
       const dest = query.replace(/.*(?:navigate\s+to|directions\s+to)/i, '').trim() || 'Nawada';
       const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(dest)}`;
+      const msg = toneReply(`Opening Google Maps navigation to ${dest}.`);
       return {
         intent: 'online_maps',
         language: lang,
-        replyText: `Opening Google Maps navigation to ${dest}, Sir.`,
-        speechText: `Opening Google Maps navigation to ${dest}, Sir.`,
+        replyText: msg,
+        speechText: msg,
         nextPendingFlow: null,
         sideEffects: [{ type: 'online_action', request: { type: 'maps', query: dest, url } }],
       };
     }
 
     if (!ctx.settings.permissions.appLaunch) {
-      const msg = 'App & website launch permission is disabled in Settings, Sir.';
+      const msg = toneReply('App & website launch permission is disabled in Settings.');
       return {
         intent: 'permission_required',
         language: lang,
@@ -1010,22 +1181,23 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
     const searchQ = extractGoogleSearchQuery(query);
     const url = `https://www.google.com/search?q=${encodeURIComponent(searchQ)}`;
+    const msg = toneReply(`Searching Google for "${searchQ}".`);
     return {
       intent: 'online_google',
       language: lang,
-      replyText: `Searching Google for "${searchQ}", Sir.`,
-      speechText: `Searching Google for ${searchQ}, Sir.`,
+      replyText: msg,
+      speechText: msg,
       nextPendingFlow: null,
       sideEffects: [{ type: 'online_action', request: { type: 'google_search', query: searchQ, url } }],
     };
   }
 
-  // 12. Installed App / Web URL Launcher
+  // 15. Installed App / Web URL Launcher
   if (/\b(open|launch|start|kholo|chalao)\b/.test(lower)) {
     for (const app of APP_CATALOG) {
       if (app.aliases.some((alias) => new RegExp(`\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(lower))) {
         if (!ctx.settings.permissions.appLaunch) {
-          const msg = `App & website launch permission is disabled in Settings, Sir. Enable it to open ${app.appName}.`;
+          const msg = toneReply(`App & website launch permission is disabled in Settings. Enable it to open ${app.appName}.`);
           return {
             intent: 'permission_required',
             language: lang,
@@ -1043,7 +1215,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
           intent: 'open_app',
           language: lang,
           replyText: msg,
-          speechText: app.url ? `Opening ${app.appName}, Sir.` : msg,
+          speechText: app.url ? `Opening ${app.appName}.` : msg,
           nextPendingFlow: null,
           sideEffects: [{ type: 'open_app', appName: app.appName, url: app.url }],
           actionSummary: app.url ? undefined : `Unavailable in browser: ${app.appName}`,
@@ -1052,11 +1224,11 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     }
   }
 
-  // 13. Notes, Tasks, Math & Units
+  // 16. Notes
   if (/(?:save|create|add|write|likho)\s+(?:a\s+)?note[:\s-]*(.+)/i.test(query)) {
     const content = query.replace(/^(?:save|create|add|write|likho)?\s*(?:a\s+)?note[:\s-]*/i, '').trim();
     const title = content.split(/\s+/).slice(0, 5).join(' ') || 'Quick Note';
-    const msg = `Note saved locally, Sir: "${content}".`;
+    const msg = toneReply(`Note saved locally: "${content}".`);
     return {
       intent: 'create_note',
       language: lang,
@@ -1067,22 +1239,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  const conversion = parseAndConvertText(query);
-  if (conversion) {
-    const msg = `${conversion.formatted}, Sir.`;
-    return { intent: 'unit_conversion', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
-  }
-
-  if (/(?:calculate|compute|solve|kitna\s+hota\s+hai)\b/.test(lower) || /^[0-9(\s.+\-*/%^]+$/.test(lower)) {
-    const expr = query.replace(/calculate|compute|solve|kitna\s+hota\s+hai|what\s+is/gi, '').trim();
-    const mathRes = evaluateMathExpression(expr);
-    if (mathRes !== null) {
-      const msg = `The answer is ${mathRes}, Sir.`;
-      return { intent: 'calculator', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
-    }
-  }
-
-  // 14. Entertainment
+  // 17. Entertainment
   if (/joke|funny|chutkula/.test(lower)) {
     const joke = lang === 'hi' ? pickVaried(JOKES_HI, histLen) : pickVaried(JOKES_EN, histLen);
     return { intent: 'entertainment_joke', language: lang, replyText: joke, speechText: joke, nextPendingFlow: null, sideEffects: [] };
@@ -1093,10 +1250,11 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     return { intent: 'motivation', language: lang, replyText: quote, speechText: quote, nextPendingFlow: null, sideEffects: [] };
   }
 
-  const fallbackMsg =
+  const fallbackMsg = toneReply(
     lang === 'hi'
-      ? `Sir, main abhi local offline mode par hoon. Aap mujhe call karne, WhatsApp message bhejne, apps kholne, flashlight, timer, ya reminders ke liye bol sakte hain.`
-      : `Command noted, Sir. Ask me to call a contact, send a WhatsApp message, open apps, toggle flashlight, set reminders, or search online.`;
+      ? `Main ${assistantName} hoon (local offline mode). Aap mujhe trusted contact call karne, WhatsApp prepare karne, apps kholne, smart maths solve karne, ya sleep/wake alarm set karne bol sakte hain.`
+      : `I am ${assistantName}, running locally. Ask me to call a trusted contact, prepare WhatsApp, open apps, solve algebra/calculus math, or schedule alarms.`,
+  );
 
   return {
     intent: 'local_fallback',

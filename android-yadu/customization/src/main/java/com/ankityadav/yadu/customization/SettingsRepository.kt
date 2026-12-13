@@ -45,6 +45,67 @@ class SettingsRepository(context: Context) {
         _settingsFlow.value = _settingsFlow.value.copy(speechRate = clamped)
     }
 
+    fun updatePersonalityAndVoice(
+        assistantName: String? = null,
+        wakeWord: String? = null,
+        preferredGreeting: String? = null,
+        voiceStyle: String? = null,
+        speechPitch: Float? = null,
+        personalityTone: String? = null,
+        responseLength: String? = null,
+        customWakeupMessage: String? = null,
+        customSleepMessage: String? = null,
+        customReminderMessage: String? = null
+    ) {
+        val cur = _settingsFlow.value
+        val next = cur.copy(
+            assistantName = assistantName?.trim()?.ifEmpty { cur.assistantName } ?: cur.assistantName,
+            wakeWord = wakeWord?.trim()?.ifEmpty { cur.wakeWord } ?: cur.wakeWord,
+            preferredGreeting = preferredGreeting ?: cur.preferredGreeting,
+            voiceStyle = voiceStyle ?: cur.voiceStyle,
+            speechPitch = speechPitch?.coerceIn(0.6f, 1.5f) ?: cur.speechPitch,
+            personalityTone = personalityTone ?: cur.personalityTone,
+            responseLength = responseLength ?: cur.responseLength,
+            customWakeupMessage = customWakeupMessage ?: cur.customWakeupMessage,
+            customSleepMessage = customSleepMessage ?: cur.customSleepMessage,
+            customReminderMessage = customReminderMessage ?: cur.customReminderMessage
+        )
+        prefs.edit()
+            .putString("assistant_name", next.assistantName)
+            .putString("wake_word", next.wakeWord)
+            .putString("preferred_greeting", next.preferredGreeting)
+            .putString("voice_style", next.voiceStyle)
+            .putFloat("speech_pitch", next.speechPitch)
+            .putString("personality_tone", next.personalityTone)
+            .putString("response_length", next.responseLength)
+            .putString("custom_wakeup_msg", next.customWakeupMessage)
+            .putString("custom_sleep_msg", next.customSleepMessage)
+            .putString("custom_reminder_msg", next.customReminderMessage)
+            .apply()
+        _settingsFlow.value = next
+    }
+
+    fun setMemorySettings(enabled: Boolean, approvalRequired: Boolean) {
+        prefs.edit()
+            .putBoolean("memory_enabled", enabled)
+            .putBoolean("memory_approval_req", approvalRequired)
+            .apply()
+        _settingsFlow.value = _settingsFlow.value.copy(
+            memoryEnabled = enabled,
+            memoryApprovalRequired = approvalRequired
+        )
+    }
+
+    fun setOfflineOnlyMode(offlineOnly: Boolean) {
+        prefs.edit().putBoolean("offline_only_mode", offlineOnly).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(offlineOnlyMode = offlineOnly)
+    }
+
+    fun setSelectedModelId(modelId: String) {
+        prefs.edit().putString("selected_model_id", modelId).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(selectedModelId = modelId)
+    }
+
     fun updatePermissions(permissions: YaduPermissions) {
         prefs.edit()
             .putBoolean("perm_mic", permissions.microphone)
@@ -74,12 +135,26 @@ class SettingsRepository(context: Context) {
             notifications = prefs.getBoolean("perm_notifications", true)
         )
         return YaduSettings(
+            assistantName = prefs.getString("assistant_name", "Yadu") ?: "Yadu",
+            wakeWord = prefs.getString("wake_word", "Hey Yadu") ?: "Hey Yadu",
+            wakeWordEnabled = prefs.getBoolean("wake_enabled", true),
+            voiceStyle = prefs.getString("voice_style", "natural") ?: "natural",
+            preferredGreeting = prefs.getString("preferred_greeting", "Yes, I am listening.") ?: "Yes, I am listening.",
+            speechRate = prefs.getFloat("speech_rate", 1.0f),
+            speechPitch = prefs.getFloat("speech_pitch", 1.0f),
+            languageCode = prefs.getString("language_code", "auto") ?: "auto",
+            personalityTone = prefs.getString("personality_tone", "friendly") ?: "friendly",
+            responseLength = prefs.getString("response_length", "balanced") ?: "balanced",
             themeId = theme,
             backgroundListening = prefs.getBoolean("bg_listen", false),
-            languageCode = prefs.getString("language_code", "auto") ?: "auto",
-            wakeWordEnabled = prefs.getBoolean("wake_enabled", true),
             activationSoundEnabled = prefs.getBoolean("activation_sound", true),
-            speechRate = prefs.getFloat("speech_rate", 1.0f),
+            memoryEnabled = prefs.getBoolean("memory_enabled", true),
+            memoryApprovalRequired = prefs.getBoolean("memory_approval_req", true),
+            offlineOnlyMode = prefs.getBoolean("offline_only_mode", false),
+            selectedModelId = prefs.getString("selected_model_id", "yadu-rule-core") ?: "yadu-rule-core",
+            customWakeupMessage = prefs.getString("custom_wakeup_msg", "Good morning! Uth jaao, naya din aur aaj ke goals aapka wait kar rahe hain.") ?: "",
+            customSleepMessage = prefs.getString("custom_sleep_msg", "Time to rest. Screen band karo aur achi neend lo.") ?: "",
+            customReminderMessage = prefs.getString("custom_reminder_msg", "Focus block ka time ho gaya hai.") ?: "",
             permissions = perms
         )
     }

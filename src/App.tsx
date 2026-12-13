@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ExternalLink, Mic, MicOff, Settings, Shield, X } from 'lucide-react';
+import { Bell, Check, ExternalLink, Mic, MicOff, Settings, Shield, X } from 'lucide-react';
 import {
   DEFAULT_ALARMS,
   DEFAULT_CONTACTS,
@@ -21,6 +21,12 @@ import {
   type SpeechRecognitionHandle,
 } from './engine/audioAndVoice';
 import { detectBrowserNavEnvironment, executeBrowserNavigation } from './engine/browserNav';
+import {
+  FRESH_USER_PROFILE,
+  analyzeTurnForMemory,
+  createAnkitOwnerMemories,
+  createAnkitOwnerProfile,
+} from './engine/memoryEngine';
 import { processYaduCommand, stripWakeWord } from './engine/yaduBrain';
 import type {
   AlarmItem,
@@ -30,14 +36,17 @@ import type {
   ContactItem,
   ConversationTurn,
   DeviceState,
+  MemoryItem,
   NoteItem,
   OfflineModelId,
   OfflineModelOption,
   PendingConversationFlow,
+  PendingMemorySuggestion,
   PermissionSettings,
   ReminderItem,
   TaskItem,
   TimerItem,
+  UserProfile,
   YaduSettings,
 } from './engine/types';
 import { YaduCoreCanvas } from './components/YaduCoreCanvas';
@@ -52,6 +61,9 @@ interface PersistedSnapshot {
   alarms: AlarmItem[];
   routines: AutomationRoutine[];
   history: ConversationTurn[];
+  userProfile: UserProfile;
+  memories: MemoryItem[];
+  pendingMemories: PendingMemorySuggestion[];
   downloadedModelIds: OfflineModelId[];
 }
 
@@ -90,6 +102,7 @@ export default function App() {
         merged.themeId = 'siri-prism';
       }
     }
+    if (merged.assistantName === 'YADU') merged.assistantName = 'Yadu';
     return merged;
   });
   const [device, setDevice] = useState<DeviceState>(DEFAULT_DEVICE_STATE);
@@ -101,12 +114,18 @@ export default function App() {
   const [alarms, setAlarms] = useState<AlarmItem[]>(() => saved.alarms || DEFAULT_ALARMS);
   const [routines, setRoutines] = useState<AutomationRoutine[]>(() => saved.routines || DEFAULT_ROUTINES);
   const [history, setHistory] = useState<ConversationTurn[]>(() => saved.history || []);
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => saved.userProfile || FRESH_USER_PROFILE);
+  const [memories, setMemories] = useState<MemoryItem[]>(() => saved.memories || []);
+  const [pendingMemories, setPendingMemories] = useState<PendingMemorySuggestion[]>(
+    () => saved.pendingMemories || [],
+  );
   const [models, setModels] = useState<OfflineModelOption[]>(() => {
     const ids = new Set<OfflineModelId>(saved.downloadedModelIds || ['yadu-rule-core']);
     return OFFLINE_MODELS.map((m) => ({ ...m, downloaded: ids.has(m.id) }));
   });
 
   const [pendingFlow, setPendingFlow] = useState<PendingConversationFlow | null>(null);
+  const [activeRingingAlarm, setActiveRingingAlarm] = useState<AlarmItem | null>(null);
   const [liveTranscript, setLiveTranscript] = useState('');
   const [latestResponse, setLatestResponse] = useState('How can I help you?');
   const [actionBadge, setActionBadge] = useState('');
@@ -138,11 +157,14 @@ export default function App() {
         alarms,
         routines,
         history: settings.memoryEnabled ? history : [],
+        userProfile,
+        memories: settings.memoryEnabled ? memories : [],
+        pendingMemories: settings.memoryEnabled ? pendingMemories : [],
         downloadedModelIds: models.filter((m) => m.downloaded).map((m) => m.id),
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {}
-  }, [settings, contacts, notes, tasks, reminders, alarms, routines, history, models]);
+  }, [settings, contacts, notes, tasks, reminders, alarms, routines, history, userProfile, memories, pendingMemories, models]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -176,7 +198,7 @@ export default function App() {
           const next = t.remainingSeconds - 1;
           if (next === 0) {
             if (settings.soundEffects && settings.permissions.notifications) playTimerAlert();
-            setLatestResponse(`Timer "${t.label}" completed, Sir.`);
+            setLatestResponse(`Timer "${t.label}" completed.`);
             return { ...t, remainingSeconds: 0, running: false };
           }
           return { ...t, remainingSeconds: next };
@@ -185,6 +207,40 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(id);
   }, [settings.soundEffects, settings.permissions.notifications]);
+
+  // Personal Alarm & Sleep/Study Routine minute scheduler
+  useEffect(() => {
+    if (!settings.permissions.notifications) return;
+    const id = window.setInterval(() => {
+      const now = new Date();
+      const hh = now.getHours();
+      const mm = now.getMinutes();
+      const dow = now.getDay();
+      const triggerKey = `${now.toDateString()}-${hh}:${mm}`;
+
+      setAlarms((prev) =>
+        prev.map((al) => {
+          if (!al.enabled || al.hour === undefined || al.minute === undefined) return al;
+          if (al.hour !== hh || al.minute !== mm) return al;
+          const allowedDays = al.repeatDaily || !al.days?.length ? [0, 1, 2, 3, 4, 5, 6] : al.days;
+          if (!allowedDays.includes(dow) || al.lastTriggeredKey === triggerKey) return al;
+
+          const spoken = al.customVoiceMessage?.trim() || `${al.label} scheduled for ${al.timeLabel}.`;
+          setActiveRingingAlarm(al);
+          setLatestResponse(spoken);
+          if (settings.soundEffects) playTimerAlert();
+          speakLocally(spoken, {
+            voiceName: settings.voiceName,
+            rate: al.speechRate ?? settings.speechRate,
+            pitch: settings.speechPitch,
+            lang: settings.language === 'en' ? 'en' : 'hi',
+          });
+          return { ...al, lastTriggeredKey: triggerKey };
+        }),
+      );
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [settings.permissions.notifications, settings.soundEffects, settings.voiceName, settings.speechRate, settings.speechPitch, settings.language]);
 
   useEffect(() => {
     if (coreState !== 'listening' && coreState !== 'speaking') {
@@ -361,7 +417,19 @@ export default function App() {
             break;
           case 'add_alarm':
             setAlarms((prev) => [
-              { id: `alarm-${Date.now()}`, timeLabel: effect.timeLabel, label: effect.label, enabled: true },
+              {
+                id: `alarm-${Date.now()}`,
+                timeLabel: effect.timeLabel,
+                hour: effect.hour,
+                minute: effect.minute,
+                label: effect.label,
+                category: effect.category || 'wakeup',
+                days: [0, 1, 2, 3, 4, 5, 6],
+                repeatDaily: true,
+                customVoiceMessage: effect.customVoiceMessage,
+                snoozeMinutes: 5,
+                enabled: true,
+              },
               ...prev,
             ]);
             break;
@@ -421,7 +489,7 @@ export default function App() {
                     temperatureC: number;
                     humidity: number;
                   };
-                  const msg = `Weather in ${wx.city}: ${wx.temperatureC}°C, humidity ${wx.humidity}%, Sir.`;
+                  const msg = `Weather in ${wx.city}: ${wx.temperatureC}°C, humidity ${wx.humidity}%.`;
                   setLatestResponse(msg);
                   speakResponse(msg, lang);
                 }
@@ -454,6 +522,19 @@ export default function App() {
         playActivationChime();
       }
 
+      // Extract & classify local memory candidate without blocking command execution
+      if (settings.memoryEnabled && !pendingFlow) {
+        const analysis = analyzeTurnForMemory(cleaned, memories, {
+          requireApproval: settings.memoryApprovalRequired,
+        });
+        if (analysis.autoSaved.length > 0) {
+          setMemories((prev) => [...analysis.autoSaved, ...prev]);
+        }
+        if (analysis.pendingSuggestions.length > 0) {
+          setPendingMemories((prev) => [...analysis.pendingSuggestions, ...prev]);
+        }
+      }
+
       const result = processYaduCommand(cleaned, {
         settings,
         device,
@@ -465,6 +546,8 @@ export default function App() {
         timers,
         routines,
         history,
+        userProfile,
+        memories,
         pendingFlow,
       });
 
@@ -481,7 +564,7 @@ export default function App() {
 
         if (settings.memoryEnabled) {
           const nowTs = Date.now();
-          const modeLabel = isOnline ? 'online' : 'offline';
+          const modeLabel = isOnline && !settings.offlineOnlyMode ? 'online' : 'offline';
           setHistory((prev) => [
             ...prev,
             { id: `u-${nowTs}`, role: 'user', text: cleaned, timestamp: nowTs, mode: modeLabel },
@@ -521,6 +604,8 @@ export default function App() {
       timers,
       routines,
       history,
+      userProfile,
+      memories,
       pendingFlow,
       handleSideEffects,
       speakResponse,
@@ -535,7 +620,7 @@ export default function App() {
     if (!settings.permissions.microphone) {
       keepConversationListeningRef.current = false;
       setBlockedPermission('microphone');
-      setLatestResponse('Microphone permission is turned off in Settings, Sir.');
+      setLatestResponse('Microphone permission is turned off in Settings.');
       setActionBadge('Customize Permissions in Settings');
       return;
     }
@@ -628,7 +713,7 @@ export default function App() {
   const handleToggleMic = useCallback(() => {
     if (!settings.permissions.microphone) {
       setBlockedPermission('microphone');
-      setLatestResponse('Microphone permission is disabled in Settings, Sir.');
+      setLatestResponse('Microphone permission is disabled in Settings.');
       setActionBadge('Enable Microphone inside Settings → Permissions');
       return;
     }
@@ -663,6 +748,9 @@ export default function App() {
       alarms,
       routines,
       history,
+      userProfile,
+      memories,
+      pendingMemories,
       downloadedModelIds: models.filter((m) => m.downloaded).map((m) => m.id),
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -694,7 +782,9 @@ export default function App() {
       if (parsed.alarms) setAlarms(parsed.alarms);
       if (parsed.routines) setRoutines(parsed.routines);
       if (parsed.history) setHistory(parsed.history);
-      setLatestResponse('Backup restored locally, Sir.');
+      if (parsed.userProfile) setUserProfile(parsed.userProfile);
+      if (parsed.memories) setMemories(parsed.memories);
+      setLatestResponse('Backup restored locally.');
     } catch {
       setLatestResponse('Invalid backup JSON file.');
     }
@@ -704,7 +794,7 @@ export default function App() {
     pendingFlow?.type === 'call_confirm' || pendingFlow?.type === 'whatsapp_confirm_send';
 
   const displayStatusText =
-    coreState === 'sleeping' && !isOnline
+    coreState === 'sleeping' && (!isOnline || settings.offlineOnlyMode)
       ? 'Offline'
       : coreState === 'sleeping'
         ? 'Ready'
@@ -714,7 +804,6 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen bg-[#040509] text-slate-100 flex flex-col justify-between overflow-hidden">
-      {/* Subtle Apple Intelligence / Siri edge glow while actively listening or speaking */}
       {showEdgeAura && (
         <div
           aria-hidden="true"
@@ -732,7 +821,7 @@ export default function App() {
             {settings.assistantName}
           </span>
           <span className="text-xs text-slate-400 whitespace-nowrap shrink-0">
-            {displayStatusText} · {isOnline && settings.permissions.onlineAccess ? 'Online' : 'Local'}
+            {displayStatusText} · {isOnline && settings.permissions.onlineAccess && !settings.offlineOnlyMode ? 'Online' : 'Local'}
           </span>
         </div>
 
@@ -751,7 +840,7 @@ export default function App() {
       <main className="relative z-20 flex-1 flex flex-col items-center justify-center px-5 py-4">
         <YaduCoreCanvas
           coreState={coreState}
-          isOnline={isOnline && settings.permissions.onlineAccess}
+          isOnline={isOnline && settings.permissions.onlineAccess && !settings.offlineOnlyMode}
           palette={palette}
           assistantName={settings.assistantName}
           animationSpeed={settings.animationSpeed}
@@ -781,6 +870,55 @@ export default function App() {
             </p>
           )}
 
+          {activeRingingAlarm && (
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs text-amber-300">
+                <Bell className="w-3.5 h-3.5" />
+                {activeRingingAlarm.label}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const snoozeMin = activeRingingAlarm.snoozeMinutes ?? 5;
+                  const targetDate = new Date(Date.now() + snoozeMin * 60_000);
+                  const hh = targetDate.getHours();
+                  const mm = targetDate.getMinutes();
+                  const h12 = hh % 12 === 0 ? 12 : hh % 12;
+                  const ampm = hh >= 12 ? 'PM' : 'AM';
+                  setAlarms((prev) => [
+                    ...prev,
+                    {
+                      ...activeRingingAlarm,
+                      id: `snooze-${Date.now()}`,
+                      hour: hh,
+                      minute: mm,
+                      timeLabel: `${String(h12).padStart(2, '0')}:${String(mm).padStart(2, '0')} ${ampm}`,
+                      label: `${activeRingingAlarm.label} (Snoozed)`,
+                      enabled: true,
+                    },
+                  ]);
+                  cancelSpeechSynthesis();
+                  setActiveRingingAlarm(null);
+                  setLatestResponse(`Snoozed for ${snoozeMin} minutes.`);
+                }}
+                className="px-3.5 py-1.5 rounded-full text-xs font-semibold text-slate-950"
+                style={{ backgroundColor: palette.accent }}
+              >
+                Snooze {activeRingingAlarm.snoozeMinutes ?? 5}m
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  cancelSpeechSynthesis();
+                  setActiveRingingAlarm(null);
+                }}
+                className="px-3.5 py-1.5 rounded-full text-xs border border-white/15 bg-white/5 text-slate-200"
+              >
+                Stop
+              </button>
+            </div>
+          )}
+
           {blockedPermission && (
             <div className="pt-2 flex items-center justify-center">
               <button
@@ -804,7 +942,7 @@ export default function App() {
                 rel="noopener noreferrer"
                 data-testid="fallback-nav-link"
                 onClick={() => {
-                  setLatestResponse(`Opened ${pendingWebAction.label} (${pendingWebAction.url}), Sir.`);
+                  setLatestResponse(`Opened ${pendingWebAction.label} (${pendingWebAction.url}).`);
                   setActionBadge(`Opened ${pendingWebAction.label}`);
                 }}
                 className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold text-slate-950 transition-opacity hover:opacity-90 min-h-[44px]"
@@ -883,6 +1021,9 @@ export default function App() {
         timers={timers}
         alarms={alarms}
         history={history}
+        userProfile={userProfile}
+        memories={memories}
+        pendingMemories={pendingMemories}
         onUpdateSettings={(patch) => {
           setSettings((prev) => ({ ...prev, ...patch }));
           if (patch.permissions && blockedPermission && patch.permissions[blockedPermission]) {
@@ -891,16 +1032,67 @@ export default function App() {
         }}
         onToggleDevice={(key) => setDevice((prev) => ({ ...prev, [key]: !prev[key] }))}
         onChangeVolume={(vol) => setDevice((prev) => ({ ...prev, volume: vol }))}
-        onAddContact={(name, phone) =>
+        onAddContact={(name, phone, nickname) =>
           setContacts((prev) => [
             ...prev,
-            { id: `c-${Date.now()}`, name, aliases: [name.split(' ')[0].toLowerCase()], phone, hasWhatsApp: true },
+            {
+              id: `c-${Date.now()}`,
+              name,
+              nickname: nickname || undefined,
+              aliases: [name.split(' ')[0].toLowerCase()],
+              phone,
+              hasWhatsApp: true,
+              enabled: true,
+              trusted: true,
+            },
           ])
         }
+        onToggleContact={(id, enabled) =>
+          setContacts((prev) => prev.map((c) => (c.id === id ? { ...c, enabled } : c)))
+        }
         onDeleteContact={(id) => setContacts((prev) => prev.filter((c) => c.id !== id))}
+        onAddAlarm={(alarm) => setAlarms((prev) => [{ ...alarm, id: `alarm-${Date.now()}` }, ...prev])}
+        onToggleAlarm={(id, enabled) =>
+          setAlarms((prev) => prev.map((a) => (a.id === id ? { ...a, enabled } : a)))
+        }
+        onDeleteAlarm={(id) => setAlarms((prev) => prev.filter((a) => a.id !== id))}
+        onPreviewVoice={() => {
+          const preview = `Hello! I am ${settings.assistantName}. ${settings.preferredGreeting || 'Ready to help.'}`;
+          speakResponse(preview, settings.language === 'hi' ? 'hi' : 'en');
+        }}
+        onUpdateProfile={(profile) => setUserProfile(profile)}
+        onInstallOwnerPreset={() => {
+          const now = Date.now();
+          setUserProfile(createAnkitOwnerProfile(now));
+          setMemories(createAnkitOwnerMemories(now));
+        }}
+        onResetFreshProfile={() => setUserProfile(FRESH_USER_PROFILE)}
+        onApprovePendingMemory={(id) => {
+          const sug = pendingMemories.find((p) => p.id === id);
+          if (!sug) return;
+          setMemories((prev) => [
+            {
+              id: `mem-${Date.now()}`,
+              category: sug.category,
+              key: sug.key,
+              content: sug.content,
+              confidence: sug.confidence,
+              relevanceScore: 0.85,
+              sensitive: sug.sensitive,
+              createdAt: sug.createdAt,
+              updatedAt: Date.now(),
+            },
+            ...prev.filter((m) => m.id !== sug.conflictWithId),
+          ]);
+          setPendingMemories((prev) => prev.filter((p) => p.id !== id));
+        }}
+        onRejectPendingMemory={(id) =>
+          setPendingMemories((prev) => prev.filter((p) => p.id !== id))
+        }
+        onDeleteMemory={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
         onRunRoutine={(routine) => {
           executeRoutineActions(routine);
-          setLatestResponse(`Routine "${routine.name}" activated, Sir.`);
+          setLatestResponse(`Routine "${routine.name}" activated.`);
         }}
         onDeleteNoteRequest={(note) => setDeleteNoteTarget(note)}
         onDeleteTurn={(id) => setHistory((prev) => prev.filter((t) => t.id !== id))}
@@ -960,7 +1152,9 @@ export default function App() {
         >
           <div className="max-w-sm w-full rounded-2xl border border-slate-800 bg-[#090e1a] p-5 space-y-4">
             <h3 className="text-sm font-semibold text-white">Clear All Local Data?</h3>
-            <p className="text-xs text-slate-400">Clears conversation history, notes, tasks, and custom settings.</p>
+            <p className="text-xs text-slate-400">
+              Clears conversation history, personal memories, profile, notes, tasks, and custom settings.
+            </p>
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -982,10 +1176,13 @@ export default function App() {
                   setAlarms(DEFAULT_ALARMS);
                   setRoutines(DEFAULT_ROUTINES);
                   setHistory([]);
+                  setUserProfile(FRESH_USER_PROFILE);
+                  setMemories([]);
+                  setPendingMemories([]);
                   setPendingFlow(null);
                   setBlockedPermission(null);
                   setConfirmClearAll(false);
-                  setLatestResponse('Local memory cleared, Sir.');
+                  setLatestResponse('Local memory cleared.');
                 }}
                 className="px-3 py-1.5 rounded-lg text-xs bg-rose-600 text-white min-h-[40px]"
               >

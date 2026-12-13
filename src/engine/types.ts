@@ -2,7 +2,7 @@ export type AssistantCoreState = 'sleeping' | 'listening' | 'processing' | 'spea
 
 export type AssistantLanguage = 'auto' | 'en' | 'hi';
 
-export type AssistantPersonality = 'respectful' | 'friendly' | 'concise';
+export type AssistantPersonality = 'respectful' | 'friendly' | 'formal' | 'concise';
 
 export type ResponseLength = 'brief' | 'balanced' | 'detailed';
 
@@ -25,25 +25,79 @@ export interface ThemePalette {
 
 export type OfflineModelId =
   | 'yadu-rule-core'
-  | 'qwen2.5-0.5b-q4'
-  | 'llama-3.2-1b-q4'
-  | 'gemma-2-2b-q4';
+  | 'qwen2.5-1.5b-q4'
+  | 'gemma-3-1b-q4'
+  | 'functiongemma-270m-q4'
+  | 'embeddinggemma-q4';
 
 export interface OfflineModelOption {
   id: OfflineModelId;
   name: string;
   sizeLabel: string;
+  sizeMb: number;
   ramRequiredMb: number;
+  storageRequiredMb: number;
+  quantization: string;
+  sha256Prefix: string;
   description: string;
   downloaded: boolean;
+}
+
+export type MemoryCategory =
+  | 'profile'
+  | 'conversation'
+  | 'knowledge'
+  | 'behavior'
+  | 'task'
+  | 'episodic';
+
+export interface UserProfile {
+  name: string;
+  role: string;
+  skills: string[];
+  projects: string[];
+  learningFocus: string[];
+  preferredLanguage: AssistantLanguage;
+  preferredExplanationStyle: string;
+  isOwnerPreset: boolean;
+  updatedAt: number;
+}
+
+export interface MemoryItem {
+  id: string;
+  category: MemoryCategory;
+  key: string;
+  content: string;
+  confidence: number; // 0.0 - 1.0
+  relevanceScore: number; // 0.0 - 1.0
+  sensitive: boolean;
+  sourceTurnText?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PendingMemorySuggestion {
+  id: string;
+  category: MemoryCategory;
+  key: string;
+  content: string;
+  confidence: number;
+  sensitive: boolean;
+  conflictWithId?: string;
+  conflictSummary?: string;
+  reason: string;
+  createdAt: number;
 }
 
 export interface ContactItem {
   id: string;
   name: string;
+  nickname?: string;
   aliases: string[];
   phone: string;
   hasWhatsApp: boolean;
+  enabled?: boolean;
+  trusted?: boolean;
 }
 
 export interface PermissionSettings {
@@ -64,6 +118,8 @@ export interface YaduSettings {
   wakeWordEnabled: boolean;
   wakeWordSensitivity: number;
   voiceName: string;
+  voiceStyle?: 'natural' | 'warm' | 'crisp';
+  preferredGreeting?: string;
   speechRate: number;
   speechPitch: number;
   language: AssistantLanguage;
@@ -78,10 +134,15 @@ export interface YaduSettings {
   activationSound: boolean;
   backgroundListening: boolean;
   offlineModel: OfflineModelId;
+  offlineOnlyMode?: boolean;
   memoryEnabled: boolean;
+  memoryApprovalRequired?: boolean;
   notificationsEnabled: boolean;
   autoListenOnStartup: boolean;
   privacyNoCloudAudio: boolean;
+  customWakeupMessage?: string;
+  customSleepMessage?: string;
+  customReminderMessage?: string;
   permissions: PermissionSettings;
 }
 
@@ -117,11 +178,23 @@ export interface TimerItem {
   createdAt: number;
 }
 
+export type AlarmCategory = 'wakeup' | 'sleep' | 'study' | 'work' | 'announcement';
+
 export interface AlarmItem {
   id: string;
   timeLabel: string;
+  hour?: number; // 0-23
+  minute?: number; // 0-59
   label: string;
+  category?: AlarmCategory;
+  days?: number[]; // 0=Sun..6=Sat
+  repeatDaily?: boolean;
+  customVoiceMessage?: string;
+  snoozeMinutes?: number;
+  volume?: number; // 0-100
+  speechRate?: number;
   enabled: boolean;
+  lastTriggeredKey?: string;
 }
 
 export type RoutineActionType =
@@ -226,6 +299,8 @@ export interface BrainContext {
   timers: TimerItem[];
   routines: AutomationRoutine[];
   history: ConversationTurn[];
+  userProfile?: UserProfile;
+  memories?: MemoryItem[];
   pendingFlow: PendingConversationFlow | null;
   now?: Date;
 }
@@ -243,7 +318,7 @@ export type BrainSideEffect =
   | { type: 'adjust_volume'; delta: number }
   | { type: 'start_timer'; label: string; seconds: number }
   | { type: 'stop_timers' }
-  | { type: 'add_alarm'; timeLabel: string; label: string }
+  | { type: 'add_alarm'; timeLabel: string; label: string; hour?: number; minute?: number; category?: AlarmCategory; customVoiceMessage?: string }
   | { type: 'add_note'; title: string; content: string }
   | { type: 'add_task'; title: string }
   | { type: 'add_reminder'; title: string; dueLabel: string }
