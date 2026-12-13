@@ -20,4 +20,5 @@ dependencies {
     implementation(project(":memory"))
     implementation(project(":speech"))
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

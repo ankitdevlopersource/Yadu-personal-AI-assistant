@@ -1,8 +1,12 @@
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -keep class com.ankityadav.yadu.** { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
 -keep class org.vosk.** { *; }
 -keep class com.sun.jna.** { *; }
 -keepclassmembers class * extends com.sun.jna.** { *; }
 -keep class ai.onnxruntime.** { *; }
+-dontwarn androidx.room.**
 -dontwarn org.vosk.**
 -dontwarn com.sun.jna.**
 -dontwarn ai.onnxruntime.**

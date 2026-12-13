@@ -56,10 +56,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
 
       - name: Decode Release Keystore (if configured)
         env:
@@ -82,19 +83,24 @@ jobs:
             echo "No release keystore configured; release artifacts will be built unsigned."
           fi
 
-      - name: Verify Gradle tasks
+      - name: Clean & Verify Gradle Tasks
         working-directory: android-yadu
-        run: gradle tasks --quiet
+        run: |
+          chmod +x gradlew
+          ./gradlew clean --no-daemon
+          ./gradlew tasks --quiet --no-daemon
 
       - name: Run Unit Tests & Android Lint
         working-directory: android-yadu
         run: |
-          gradle testDebugUnitTest --stacktrace
-          gradle lintDebug --stacktrace
+          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
 
       - name: Build Debug APK
         working-directory: android-yadu
-        run: gradle assembleDebug --stacktrace
+        run: |
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          ls -lh app/build/outputs/apk/debug/*.apk
 
       - name: Build Release APK & AAB
         working-directory: android-yadu
@@ -108,20 +114,28 @@ jobs:
           else
             export YADU_KEYSTORE_PATH=""
           fi
-          gradle assembleRelease bundleRelease --stacktrace
+          ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
+          RELEASE_APK=$(ls app/build/outputs/apk/release/app-release*.apk 2>/dev/null | head -n 1)
+          test -n "$RELEASE_APK" && test -s "$RELEASE_APK"
+          ls -lh app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yadu-debug-apk
+          name: YADU-AI-Debug-APK
           path: android-yadu/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Upload Release APK & AAB Artifacts
+      - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: yadu-release-artifacts
-          path: |
-            android-yadu/app/build/outputs/apk/release/*.apk
-            android-yadu/app/build/outputs/bundle/release/*.aab
+          name: YADU-AI-Release-APK
+          path: android-yadu/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload Release AAB Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: YADU-AI-Release-AAB
+          path: android-yadu/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
