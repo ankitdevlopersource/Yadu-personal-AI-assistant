@@ -58,6 +58,8 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -87,6 +89,7 @@ jobs:
         working-directory: android-yadu
         run: |
           chmod +x gradlew
+          ./gradlew --version
           ./gradlew clean --no-daemon
           ./gradlew tasks --quiet --no-daemon
 
