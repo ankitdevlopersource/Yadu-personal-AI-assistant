@@ -81,8 +81,12 @@ object PersonalRagPureEngine {
         if (Regex("\\b(important|emergency|certificate|medical|blood|passport)\\b").containsMatchIn(lower)) {
             cats += "important_info"
         }
-        if (Regex("\\b(name|naam|city|country|who am i|mere baare|about me|introduction|profession|profile)\\b").containsMatchIn(lower)) {
+        if (Regex("\\b(name|naam|city|country|who am i|mere baare|about me|introduction|profession|profile|background|personal\\s+info(?:rmation)?|details|bio)\\b").containsMatchIn(lower)) {
             cats += "basic_profile"
+        }
+        if (Regex("\\bbackground\\b").containsMatchIn(lower)) {
+            cats += "education"
+            cats += "work_experience"
         }
         return cats
     }

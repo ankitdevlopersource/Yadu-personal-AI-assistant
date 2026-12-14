@@ -207,7 +207,7 @@ object DeveloperKnowledgeCatalog {
         DeveloperKnowledgeSeed(
             id = "dk-ay-06",
             question = "What does Ankit Yadav do?",
-            alternativeQuestions = listOf("what is ankit yadav role", "ankit yadav profession"),
+            alternativeQuestions = listOf("what is ankit yadav role", "what is the developer role", "what is the developer's role", "ankit yadav profession"),
             answer = "${DeveloperIdentity.DEVELOPER_NAME} serves as the ${DeveloperIdentity.ROLE} of ${DeveloperIdentity.APP_NAME}, designing and building the ${DeveloperIdentity.PLATFORM} ${DeveloperIdentity.CATEGORY}.",
             category = "Ankit Yadav Introduction",
             language = "en"

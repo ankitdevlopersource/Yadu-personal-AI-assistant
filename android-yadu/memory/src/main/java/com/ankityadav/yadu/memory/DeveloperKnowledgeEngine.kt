@@ -25,6 +25,7 @@ object DeveloperKnowledgeSearchService {
         "who founded", "founder", "creator", "developer", "ankit", "yadav",
         "kisne banaya", "kisne develop", "kisne shuru", "kaun hai", "kaun hain",
         "tumhe kisne", "tumhara creator", "yadu ai", "yadu ko kisne",
+        "what is yadu", "who is yadu", "about yadu",
         "architecture", "technologies", "tech stack", "programming language",
         "vision", "future plan", "achievements", "education", "qualification",
         "college", "university", "degree", "technical skills", "skills kya",
@@ -40,15 +41,48 @@ object DeveloperKnowledgeSearchService {
         "batao", "bataiye", "tum", "aap", "ne", "ye", "yeh"
     )
 
+    private val TARGETS_DEVELOPER_REGEX = Regex(
+        "\\b(ankit|yadav|developer|founder|creator|yadu ai)\\b"
+    )
+
+    private val FIRST_PERSON_SELF_QUERY_REGEX = Regex(
+        "\\b(about me|know about me|remember about me|who am i|mere baare|mujhe kya|mera baare)\\b"
+    )
+
+    private val FIRST_PERSON_POSSESSIVE_PERSONAL_REGEX = Regex(
+        "\\b(my|mine|mere|meri|mera|apna|apni|apne)\\s+" +
+            "(?:own\\s+|personal\\s+|previous\\s+|current\\s+|academic\\s+|educational\\s+)?" +
+            "(education|college|university|school|degree|qualification|study|studies|padhai|" +
+            "background|information|info|details|bio|profile|resume|cv|" +
+            "skills?|projects?|work|experience|job|career|achievements?|awards?|" +
+            "goals?|plans?|preferences?|hobbies|family|address|city|country|" +
+            "knowledge|memories|memory|notes?|history|playlist|music|songs?|gaane)\\b"
+    )
+
+    private val EXPLICIT_PERSONAL_DOC_REGEX = Regex(
+        "\\bpersonal\\s+(information|info|details|data|background|profile|education|memory|memories|knowledge|files?)\\b"
+    )
+
+    /**
+     * Detects first-person personal queries ("What is my education?", "Tell me about my college.",
+     * "What is my personal information?", "What do you know about me?", "What is my background?")
+     * so they are strictly excluded from public Developer Knowledge retrieval unless explicitly
+     * referencing Ankit Yadav, the developer, founder, creator, or YADU AI.
+     */
+    fun isFirstPersonPersonalQuery(rawInput: String): Boolean {
+        val lower = rawInput.trim().lowercase(Locale.ENGLISH)
+        if (lower.isEmpty()) return false
+        if (TARGETS_DEVELOPER_REGEX.containsMatchIn(lower)) return false
+
+        return FIRST_PERSON_SELF_QUERY_REGEX.containsMatchIn(lower) ||
+            FIRST_PERSON_POSSESSIVE_PERSONAL_REGEX.containsMatchIn(lower) ||
+            EXPLICIT_PERSONAL_DOC_REGEX.containsMatchIn(lower)
+    }
+
     fun isDeveloperKnowledgeQuery(rawInput: String): Boolean {
         val lower = rawInput.trim().lowercase(Locale.ENGLISH)
         if (lower.isEmpty()) return false
-        // Do not hijack personal "my skills / my education / my projects" questions
-        if (Regex("\\b(my|mere|meri|mera)\\s+(skills|education|projects|profile|resume|knowledge|playlist|music)\\b")
-                .containsMatchIn(lower) && !lower.contains("ankit") && !lower.contains("developer") && !lower.contains("yadu ai")
-        ) {
-            return false
-        }
+        if (isFirstPersonPersonalQuery(lower)) return false
         return QUERY_TRIGGERS.any { lower.contains(it) }
     }
 
@@ -57,6 +91,10 @@ object DeveloperKnowledgeSearchService {
         entries: List<DeveloperKnowledgeEntity>,
         preferHindi: Boolean = false
     ): DeveloperKnowledgeMatch? {
+        if (isFirstPersonPersonalQuery(query) || !isDeveloperKnowledgeQuery(query)) {
+            return null
+        }
+
         val normQuery = normalize(query)
         if (normQuery.isEmpty()) return null
 

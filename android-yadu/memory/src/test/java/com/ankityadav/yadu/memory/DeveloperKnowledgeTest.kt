@@ -79,4 +79,52 @@ class DeveloperKnowledgeTest {
             DeveloperKnowledgeSearchService.findBestMatch("What is my education?", entries)
                 .takeIf { !DeveloperKnowledgeSearchService.isDeveloperKnowledgeQuery("What is my education?") })
     }
+
+    @Test
+    fun blocksAllFirstPersonPersonalQueriesFromDeveloperKnowledge() {
+        val personalQueries = listOf(
+            "What is my education?",
+            "Tell me about my college.",
+            "What is my personal information?",
+            "What do you know about me?",
+            "What is my background?",
+            "What is my academic background?",
+            "What are my skills?",
+            "Meri education kya hai?",
+            "Mere college ke baare mein batao",
+            "Yadu, what is my education?"
+        )
+
+        personalQueries.forEach { query ->
+            assertTrue("Should classify as first-person personal: $query",
+                DeveloperKnowledgeSearchService.isFirstPersonPersonalQuery(query))
+            assertFalse("Should not classify personal query as developer query: $query",
+                DeveloperKnowledgeSearchService.isDeveloperKnowledgeQuery(query))
+            assertNull("findBestMatch must return null for personal query: $query",
+                DeveloperKnowledgeSearchService.findBestMatch(query, entries))
+        }
+    }
+
+    @Test
+    fun matchesExplicitDeveloperQueriesEvenWithOverlappingTerms() {
+        val developerQueries = listOf(
+            "Who is Ankit Yadav?",
+            "Who developed Yadu?",
+            "What is the developer's role?",
+            "What is Yadu AI?",
+            "What is Ankit Yadav's education?",
+            "Tell me about the developer's education",
+            "Tell me about your developer"
+        )
+
+        developerQueries.forEach { query ->
+            assertFalse("Developer query must not be classified as first-person personal: $query",
+                DeveloperKnowledgeSearchService.isFirstPersonPersonalQuery(query))
+            assertTrue("Should classify as developer query: $query",
+                DeveloperKnowledgeSearchService.isDeveloperKnowledgeQuery(query))
+            val match = DeveloperKnowledgeSearchService.findBestMatch(query, entries)
+            assertNotNull("Expected verified developer match for: $query", match)
+            assertEquals(DeveloperKnowledgeCatalog.SCOPE_PUBLIC_DEVELOPER, match!!.scope)
+        }
+    }
 }

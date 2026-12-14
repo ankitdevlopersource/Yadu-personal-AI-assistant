@@ -213,7 +213,7 @@ class LocalIntelligenceEngine(
         }
 
         // 3. Personal Memory & Knowledge Queries (Offline)
-        if (Regex("\\b(what do you remember|mere baare mein|my profile|my projects|my skills)\\b").containsMatchIn(lower)) {
+        if (Regex("\\b(what do you remember|what do you know about me|mere baare mein|my profile|my projects|my skills|my education|my college|my background|my personal information|my personal info)\\b").containsMatchIn(lower)) {
             if (settings.personalKnowledgeEnabled &&
                 !Regex("\\bwhat do you remember\\b").containsMatchIn(lower)
             ) {
