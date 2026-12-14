@@ -27,6 +27,8 @@ permissions:
 jobs:
   build-android:
     runs-on: ubuntu-latest
+    env:
+      YADU_SPOTIFY_CLIENT_ID: ${{ secrets.YADU_SPOTIFY_CLIENT_ID }}
 
     steps:
       - name: Checkout repository
@@ -56,10 +58,24 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Validate Gradle Wrapper JAR
+        uses: gradle/actions/wrapper-validation@v4
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0
+
+      - name: Accept Android SDK Licenses & Verify SDK Components
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
+          test -d "${ANDROID_HOME}/platforms/android-35"
+          test -d "${ANDROID_HOME}/build-tools/35.0.0"
+          test -x "${ANDROID_HOME}/platform-tools/adb"
+          echo "Verified Android SDK 35 platform, build-tools 35.0.0, and platform-tools."
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -85,7 +101,7 @@ jobs:
             echo "No release keystore configured; release artifacts will be built unsigned."
           fi
 
-      - name: Clean & Verify Gradle Tasks
+      - name: Verify Gradle Wrapper & Clean Build
         working-directory: android-yadu
         run: |
           chmod +x gradlew
@@ -93,19 +109,36 @@ jobs:
           ./gradlew clean --no-daemon
           ./gradlew tasks --quiet --no-daemon
 
-      - name: Run Unit Tests & Android Lint
+      - name: Compile Kotlin & Unit Test Sources
         working-directory: android-yadu
         run: |
-          ./gradlew testDebugUnitTest lintDebug --no-daemon --stacktrace
+          ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --no-daemon --stacktrace
 
-      - name: Build Debug APK
+      - name: Run Unit Tests
+        working-directory: android-yadu
+        run: |
+          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Run Android Lint
+        working-directory: android-yadu
+        run: |
+          ./gradlew lintDebug --no-daemon --stacktrace
+
+      - name: Build & Verify Debug APK
         working-directory: android-yadu
         run: |
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          ls -lh app/build/outputs/apk/debug/*.apk
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$DEBUG_APK"
+          ls -lh "$DEBUG_APK"
+          APKANALYZER="${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer"
+          if [ -x "$APKANALYZER" ]; then
+            APP_ID=$("$APKANALYZER" manifest application-id "$DEBUG_APK")
+            echo "Debug APK applicationId: $APP_ID"
+            test "$APP_ID" = "com.ankityadav.yadu.debug"
+          fi
 
-      - name: Build Release APK & AAB
+      - name: Build & Verify Release APK & AAB
         working-directory: android-yadu
         env:
           YADU_KEYSTORE_PASSWORD: ${{ secrets.YADU_KEYSTORE_PASSWORD }}
@@ -119,8 +152,25 @@ jobs:
           fi
           ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
           RELEASE_APK=$(ls app/build/outputs/apk/release/app-release*.apk 2>/dev/null | head -n 1)
+          RELEASE_AAB=$(ls app/build/outputs/bundle/release/*.aab 2>/dev/null | head -n 1)
           test -n "$RELEASE_APK" && test -s "$RELEASE_APK"
-          ls -lh app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab
+          test -n "$RELEASE_AAB" && test -s "$RELEASE_AAB"
+          ls -lh "$RELEASE_APK" "$RELEASE_AAB"
+          APKANALYZER="${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer"
+          if [ -x "$APKANALYZER" ]; then
+            APP_ID=$("$APKANALYZER" manifest application-id "$RELEASE_APK")
+            echo "Release APK applicationId: $APP_ID"
+            test "$APP_ID" = "com.ankityadav.yadu"
+          fi
+          python3 -c '
+          import sys, zipfile
+          aab = sys.argv[1]
+          with zipfile.ZipFile(aab, "r") as zf:
+              bad = zf.testzip()
+              assert bad is None, f"Corrupt AAB entry: {bad}"
+              assert "base/manifest/AndroidManifest.xml" in zf.namelist(), "Missing base/manifest/AndroidManifest.xml in AAB"
+          print(f"Verified valid AAB archive: {aab}")
+          ' "$RELEASE_AAB"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -142,3 +192,13 @@ jobs:
           name: YADU-AI-Release-AAB
           path: android-yadu/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
+
+      - name: Upload Test & Lint Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: YADU-AI-Test-And-Lint-Reports
+          path: |
+            android-yadu/**/build/reports/
+            android-yadu/**/build/test-results/
+          if-no-files-found: ignore

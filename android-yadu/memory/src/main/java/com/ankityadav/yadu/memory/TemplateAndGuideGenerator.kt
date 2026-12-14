@@ -374,8 +374,8 @@ object TemplateAndGuideGenerator {
             "- \"Mera current goal kya hai?\"",
             "- \"Mere previous work experience ke baare mein batao.\""
         ),
-        "13. Privacy Best Practices & Recommendations" to listOf(
-            "Keep user profiles isolated, rebuild index after bulk edits, and never share private credentials inside personal knowledge documents."
+        "13. Security & Deletion Controls & Privacy Best Practices" to listOf(
+            "Keep user profiles isolated, rebuild index after bulk edits, delete files or derived records anytime from Settings, and never share private credentials inside personal knowledge documents."
         )
     )
 

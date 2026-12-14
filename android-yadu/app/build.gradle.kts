@@ -23,7 +23,10 @@ android {
         val spotifyClientId = (project.findProperty("YADU_SPOTIFY_CLIENT_ID") as? String)
             ?: System.getenv("YADU_SPOTIFY_CLIENT_ID")
             ?: ""
-        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${spotifyClientId.trim()}\"")
+        val escapedSpotifyClientId = spotifyClientId.trim()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"$escapedSpotifyClientId\"")
         manifestPlaceholders["redirectSchemeName"] = "yadu"
         manifestPlaceholders["redirectHostName"] = "spotify-callback"
     }
