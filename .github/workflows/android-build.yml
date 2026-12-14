@@ -114,10 +114,29 @@ jobs:
         run: |
           ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --no-daemon --stacktrace
 
-      - name: Run Unit Tests
+      - name: Run Memory Module Unit Tests (--info)
         working-directory: android-yadu
         run: |
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+          ./gradlew :memory:testDebugUnitTest --no-daemon --info --stacktrace
+
+      - name: Print Memory XML Test Failures (if failed)
+        if: failure()
+        working-directory: android-yadu
+        run: |
+          if [ -d "memory/build/test-results/testDebugUnitTest" ]; then
+            for f in memory/build/test-results/testDebugUnitTest/*.xml; do
+              [ -f "$f" ] || continue
+              echo "=== $f ==="
+              cat "$f"
+            done
+          else
+            echo "No XML test results found in memory/build/test-results/testDebugUnitTest"
+          fi
+
+      - name: Run Full Project Unit Tests
+        working-directory: android-yadu
+        run: |
+          ./gradlew testDebugUnitTest --no-daemon --info --stacktrace
 
       - name: Run Android Lint
         working-directory: android-yadu
@@ -193,7 +212,17 @@ jobs:
           path: android-yadu/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
 
-      - name: Upload Test & Lint Reports
+      - name: Upload Memory Module Test Reports & XML Results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: YADU-AI-Memory-Test-Reports
+          path: |
+            android-yadu/memory/build/reports/tests/testDebugUnitTest/
+            android-yadu/memory/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+
+      - name: Upload All Test & Lint Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
