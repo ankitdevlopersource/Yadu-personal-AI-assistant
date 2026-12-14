@@ -156,7 +156,6 @@ object TemplateAndGuideGenerator {
 
         SHEET_SPECS.forEach { sheet ->
             sheet.headers.forEach { intern(it) }
-            sheet.sampleRows.forEach { r -> r.forEach { intern(it) } }
         }
 
         val fillsXml = buildString {
@@ -281,7 +280,7 @@ object TemplateAndGuideGenerator {
                     val cells = sheet.headers.indices.joinToString("") { ci ->
                         val valStr = rowVals.getOrElse(ci) { "" }
                         val sId = if (valStr.startsWith("[")) 2 else 1
-                        "<c r=\"${colIndexToLetter(ci)}$rNum\" t=\"s\" s=\"$sId\"><v>${intern(valStr)}</v></c>"
+                        "<c r=\"${colIndexToLetter(ci)}$rNum\" t=\"inlineStr\" s=\"$sId\"><is><t xml:space=\"preserve\">${escapeXml(valStr)}</t></is></c>"
                     }
                     rowsXml.add("<row r=\"$rNum\" ht=\"22\" customHeight=\"1\">$cells</row>")
                 }
