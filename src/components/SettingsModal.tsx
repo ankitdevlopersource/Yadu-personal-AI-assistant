@@ -19,6 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { THEME_PALETTES } from '../engine/defaults';
+import { resolveSpotifyConfigForUser } from '../engine/spotifyMusic';
+import { MyFavouriteMusicCard } from './MyFavouriteMusicCard';
+import { PersonalKnowledgeCard } from './PersonalKnowledgeCard';
 import type {
   AlarmCategory,
   AlarmItem,
@@ -28,6 +31,8 @@ import type {
   ContactItem,
   ConversationTurn,
   DeviceState,
+  KnowledgeDocument,
+  KnowledgeRecord,
   MemoryCategory,
   MemoryItem,
   NoteItem,
@@ -36,6 +41,8 @@ import type {
   PendingMemorySuggestion,
   ReminderItem,
   ResponseLength,
+  SpotifyPlaybackState,
+  SpotifyUserMusicConfig,
   TaskItem,
   ThemeId,
   ThemePalette,
@@ -74,6 +81,25 @@ interface SettingsModalProps {
   userProfile: UserProfile;
   memories: MemoryItem[];
   pendingMemories: PendingMemorySuggestion[];
+  knowledgeDocuments: KnowledgeDocument[];
+  knowledgeRecords: KnowledgeRecord[];
+  spotifyConfigs: Record<string, SpotifyUserMusicConfig>;
+  spotifyPlayback: SpotifyPlaybackState;
+  onSaveSpotifyPlaylist: (parsed: {
+    playlistUrl: string;
+    playlistUri: string;
+    playlistId: string;
+    playlistName: string;
+  }) => void;
+  onToggleSpotifyDefault: (isDefault: boolean) => void;
+  onConnectSpotify: () => void;
+  onDisconnectSpotify: () => void;
+  onRemoveSpotifyPlaylist: () => void;
+  onPlayFavouritePlaylist: () => void;
+  onPauseOrResumeSpotify: () => void;
+  onNextSpotifyTrack: () => void;
+  onPreviousSpotifyTrack: () => void;
+  onShuffleSpotifyPlaylist: () => void;
   onUpdateSettings: (patch: Partial<YaduSettings>) => void;
   onToggleDevice: (key: 'flashlight' | 'wifi' | 'bluetooth' | 'dnd' | 'simAvailable' | 'whatsappInstalled') => void;
   onChangeVolume: (vol: number) => void;
@@ -90,6 +116,13 @@ interface SettingsModalProps {
   onApprovePendingMemory: (id: string) => void;
   onRejectPendingMemory: (id: string) => void;
   onDeleteMemory: (id: string) => void;
+  onApproveKnowledgeBatch: (doc: KnowledgeDocument, records: KnowledgeRecord[], replacingDocId?: string) => void;
+  onToggleKnowledgeDoc: (docId: string, enabled: boolean) => void;
+  onReprocessKnowledgeDoc: (docId: string) => void;
+  onDeleteKnowledgeDoc: (docId: string, deleteRecords: boolean) => void;
+  onDeleteKnowledgeRecord: (recordId: string) => void;
+  onRebuildKnowledgeIndex: () => void;
+  onClearKnowledgeBase: () => void;
   onRunRoutine: (routine: AutomationRoutine) => void;
   onDeleteNoteRequest: (note: NoteItem) => void;
   onDeleteTurn: (id: string) => void;
@@ -121,6 +154,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   userProfile,
   memories,
   pendingMemories,
+  knowledgeDocuments,
+  knowledgeRecords,
+  spotifyConfigs,
+  spotifyPlayback,
+  onSaveSpotifyPlaylist,
+  onToggleSpotifyDefault,
+  onConnectSpotify,
+  onDisconnectSpotify,
+  onRemoveSpotifyPlaylist,
+  onPlayFavouritePlaylist,
+  onPauseOrResumeSpotify,
+  onNextSpotifyTrack,
+  onPreviousSpotifyTrack,
+  onShuffleSpotifyPlaylist,
   onUpdateSettings,
   onToggleDevice,
   onChangeVolume,
@@ -137,6 +184,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onApprovePendingMemory,
   onRejectPendingMemory,
   onDeleteMemory,
+  onApproveKnowledgeBatch,
+  onToggleKnowledgeDoc,
+  onReprocessKnowledgeDoc,
+  onDeleteKnowledgeDoc,
+  onDeleteKnowledgeRecord,
+  onRebuildKnowledgeIndex,
+  onClearKnowledgeBase,
   onRunRoutine,
   onDeleteNoteRequest,
   onDeleteTurn,
@@ -540,6 +594,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <p className="text-[11px] text-slate-400">
                   Zero cloud AI API keys. Personal memory is stored locally in browser storage (or Android Room + Keystore AES-256-GCM on mobile).
                 </p>
+              </div>
+
+              {/* Quick Entry to Personal Yadu Customization */}
+              <div className="rounded-xl border border-slate-800 bg-[#0b0e18] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-white">Personal Yadu Customization</div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Upload personal Excel / DOCX documents, download templates & PDF guide ({knowledgeDocuments.length} files · {knowledgeRecords.length} local facts).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="open-personal-customization-btn"
+                  onClick={() => setSection('memory')}
+                  className="px-3.5 py-2 rounded-xl font-semibold text-slate-950 shrink-0"
+                  style={{ backgroundColor: palette.accent }}
+                >
+                  Open Personal Yadu Customization
+                </button>
+              </div>
+
+              {/* Quick Entry to My Favourite Music (Spotify) */}
+              <div className="rounded-xl border border-slate-800 bg-[#0b0e18] p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <div className="font-semibold text-white">My Favourite Music</div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Manage your saved Spotify playlist for voice commands (&ldquo;Play music&rdquo;, &ldquo;Yadu music chalao&rdquo;).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  data-testid="open-favourite-music-btn"
+                  onClick={() => setSection('phone')}
+                  className="px-3.5 py-2 rounded-xl font-semibold text-slate-950 shrink-0"
+                  style={{ backgroundColor: palette.accent }}
+                >
+                  Open My Favourite Music
+                </button>
               </div>
             </div>
           )}
@@ -1221,11 +1313,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 )}
               </div>
+
+              {/* My Favourite Music (Spotify Playlist Integration) */}
+              <MyFavouriteMusicCard
+                palette={palette}
+                activeUserId={settings.activeProfileScopeId || 'default'}
+                config={resolveSpotifyConfigForUser(spotifyConfigs, settings.activeProfileScopeId || 'default')}
+                playback={spotifyPlayback}
+                isOnline={isOnline && !settings.offlineOnlyMode}
+                onSavePlaylist={onSaveSpotifyPlaylist}
+                onToggleDefault={onToggleSpotifyDefault}
+                onConnectSpotify={onConnectSpotify}
+                onDisconnectSpotify={onDisconnectSpotify}
+                onRemovePlaylist={onRemoveSpotifyPlaylist}
+                onPlayFavouritePlaylist={onPlayFavouritePlaylist}
+                onPauseOrResume={onPauseOrResumeSpotify}
+                onNextTrack={onNextSpotifyTrack}
+                onPreviousTrack={onPreviousSpotifyTrack}
+                onShufflePlaylist={onShuffleSpotifyPlaylist}
+              />
             </div>
           )}
 
           {section === 'memory' && (
             <div className="space-y-5">
+              {/* Personal Yadu Customization (Excel, DOCX, PDF Guide & Local RAG) */}
+              <PersonalKnowledgeCard
+                palette={palette}
+                personalKnowledgeEnabled={settings.personalKnowledgeEnabled !== false}
+                activeProfileScopeId={settings.activeProfileScopeId || 'default'}
+                documents={knowledgeDocuments}
+                records={knowledgeRecords}
+                memories={memories}
+                userProfile={userProfile}
+                memoryEnabled={settings.memoryEnabled}
+                onToggleEnabled={(enabled) => onUpdateSettings({ personalKnowledgeEnabled: enabled })}
+                onChangeProfileScope={(scopeId) => onUpdateSettings({ activeProfileScopeId: scopeId })}
+                onApproveDocumentBatch={onApproveKnowledgeBatch}
+                onToggleDocumentEnabled={onToggleKnowledgeDoc}
+                onReprocessDocument={onReprocessKnowledgeDoc}
+                onDeleteDocument={onDeleteKnowledgeDoc}
+                onDeleteRecord={onDeleteKnowledgeRecord}
+                onRebuildIndex={onRebuildKnowledgeIndex}
+                onClearKnowledgeBase={onClearKnowledgeBase}
+              />
+
               {/* Personal Memory & User Profile */}
               <div className="rounded-2xl border border-slate-800 bg-[#0b0e18] p-5 sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">

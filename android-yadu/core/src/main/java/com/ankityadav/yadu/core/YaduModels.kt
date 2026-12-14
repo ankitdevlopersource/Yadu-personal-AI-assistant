@@ -28,6 +28,9 @@ object DeveloperIdentity {
     const val ASSISTANT_NAME = "Yadu"
     const val ROLE = "Founder & Lead Developer"
     const val CATEGORY = "Personal AI Voice Assistant"
+    const val PLATFORM = "Android"
+    const val ARCHITECTURE = "Local-First AI"
+    const val AI_TECH_LABEL = "Open-Weight AI Models"
     const val STACK = "Local-First AI · Open-Weight Models · Android"
     const val DEVELOPER_NAME = "Ankit Yadav"
     const val ORIGIN = "Nawada district, Bihar, India"
@@ -65,6 +68,8 @@ data class YaduSettings(
     val activationSoundEnabled: Boolean = true,
     val memoryEnabled: Boolean = true,
     val memoryApprovalRequired: Boolean = true,
+    val personalKnowledgeEnabled: Boolean = true,
+    val activeProfileScopeId: String = "default",
     val offlineOnlyMode: Boolean = false,
     val selectedModelId: String = "yadu-rule-core",
     val customWakeupMessage: String = "Good morning! Uth jaao, naya din aur aaj ke goals aapka wait kar rahe hain.",

@@ -96,6 +96,17 @@ class SettingsRepository(context: Context) {
         )
     }
 
+    fun setPersonalKnowledgeEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("personal_knowledge_enabled", enabled).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(personalKnowledgeEnabled = enabled)
+    }
+
+    fun setActiveProfileScopeId(scopeId: String) {
+        val cleaned = scopeId.trim().ifEmpty { "default" }
+        prefs.edit().putString("active_profile_scope_id", cleaned).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(activeProfileScopeId = cleaned)
+    }
+
     fun setOfflineOnlyMode(offlineOnly: Boolean) {
         prefs.edit().putBoolean("offline_only_mode", offlineOnly).apply()
         _settingsFlow.value = _settingsFlow.value.copy(offlineOnlyMode = offlineOnly)
@@ -150,6 +161,8 @@ class SettingsRepository(context: Context) {
             activationSoundEnabled = prefs.getBoolean("activation_sound", true),
             memoryEnabled = prefs.getBoolean("memory_enabled", true),
             memoryApprovalRequired = prefs.getBoolean("memory_approval_req", true),
+            personalKnowledgeEnabled = prefs.getBoolean("personal_knowledge_enabled", true),
+            activeProfileScopeId = prefs.getString("active_profile_scope_id", "default") ?: "default",
             offlineOnlyMode = prefs.getBoolean("offline_only_mode", false),
             selectedModelId = prefs.getString("selected_model_id", "yadu-rule-core") ?: "yadu-rule-core",
             customWakeupMessage = prefs.getString("custom_wakeup_msg", "Good morning! Uth jaao, naya din aur aaj ke goals aapka wait kar rahe hain.") ?: "",

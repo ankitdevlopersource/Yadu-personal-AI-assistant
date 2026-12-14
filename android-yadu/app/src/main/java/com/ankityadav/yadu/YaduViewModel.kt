@@ -8,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -15,38 +16,55 @@ import androidx.lifecycle.viewModelScope
 import com.ankityadav.yadu.automation.YaduAlarmScheduler
 import com.ankityadav.yadu.calling.CallingManager
 import com.ankityadav.yadu.core.AssistantMode
+import com.ankityadav.yadu.core.SpotifyVoiceAction
 import com.ankityadav.yadu.core.WakeWordBus
 import com.ankityadav.yadu.core.YaduPermissions
 import com.ankityadav.yadu.core.YaduThemeId
 import com.ankityadav.yadu.customization.SettingsRepository
 import com.ankityadav.yadu.intelligence.LocalIntelligenceEngine
 import com.ankityadav.yadu.intelligence.LocalModelManager
+import com.ankityadav.yadu.memory.DeveloperKnowledgeEngine
+import com.ankityadav.yadu.memory.DocumentIngestionParser
+import com.ankityadav.yadu.memory.ParsedKnowledgePreview
 import com.ankityadav.yadu.memory.PersonalAlarmEntity
+import com.ankityadav.yadu.memory.PersonalKnowledgeEngine
 import com.ankityadav.yadu.memory.PersonalMemoryEngine
+import com.ankityadav.yadu.memory.TemplateAndGuideGenerator
 import com.ankityadav.yadu.memory.TrustedContactEntity
 import com.ankityadav.yadu.memory.UserProfileEntity
 import com.ankityadav.yadu.memory.YaduDatabase
 import com.ankityadav.yadu.online.OnlineAssistantBridge
+import com.ankityadav.yadu.online.SpotifyController
 import com.ankityadav.yadu.speech.YaduTextToSpeech
 import com.ankityadav.yadu.speech.YaduVoiceRecognizer
+import com.ankityadav.yadu.ui.KnowledgeConflictUi
+import com.ankityadav.yadu.ui.KnowledgeDocumentUi
+import com.ankityadav.yadu.ui.KnowledgePreviewUi
+import com.ankityadav.yadu.ui.KnowledgeRecordUi
 import com.ankityadav.yadu.ui.LocalModelUi
 import com.ankityadav.yadu.ui.PendingMemoryUi
 import com.ankityadav.yadu.ui.PersonalAlarmUi
 import com.ankityadav.yadu.ui.PersonalMemoryUi
+import com.ankityadav.yadu.ui.SpotifyMusicUiState
 import com.ankityadav.yadu.ui.TrustedContactUi
 import com.ankityadav.yadu.ui.UserProfileUi
 import com.ankityadav.yadu.ui.YaduUiState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 sealed interface YaduUiEvent {
@@ -54,6 +72,11 @@ sealed interface YaduUiEvent {
     data object LaunchContactPicker : YaduUiEvent
     data class ToggleForegroundService(val enable: Boolean) : YaduUiEvent
     data class LaunchSystemSpeechDialog(val intent: Intent) : YaduUiEvent
+    data object LaunchExcelPicker : YaduUiEvent
+    data object LaunchDocumentPicker : YaduUiEvent
+    data class LaunchReplaceDocPicker(val docId: String) : YaduUiEvent
+    data class CreateTemplateExcel(val suggestedName: String) : YaduUiEvent
+    data class CreatePdfGuide(val suggestedName: String) : YaduUiEvent
 }
 
 class YaduViewModel(application: Application) : AndroidViewModel(application) {
@@ -62,13 +85,31 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
     private val settingsRepo = SettingsRepository(appContext)
     private val memoryDao = YaduDatabase.getInstance(appContext).memoryDao()
     private val memoryEngine = PersonalMemoryEngine(appContext)
+    private val knowledgeEngine = PersonalKnowledgeEngine(appContext)
+    private val developerKnowledgeEngine = DeveloperKnowledgeEngine(appContext)
+    private val onlineBridge = OnlineAssistantBridge(appContext)
+    private val spotifyController = SpotifyController(
+        context = appContext,
+        onlineBridge = onlineBridge,
+        buildConfigClientId = BuildConfig.SPOTIFY_CLIENT_ID
+    )
     private val modelManager = LocalModelManager(appContext)
     private val callingManager = CallingManager(appContext)
-    private val intelligence = LocalIntelligenceEngine(appContext)
-    private val onlineBridge = OnlineAssistantBridge(appContext)
+    private val intelligence = LocalIntelligenceEngine(
+        context = appContext,
+        callingManager = callingManager,
+        onlineBridge = onlineBridge,
+        memoryEngine = memoryEngine,
+        knowledgeEngine = knowledgeEngine,
+        developerKnowledge = developerKnowledgeEngine,
+        spotifyBridge = spotifyController,
+        modelManager = modelManager
+    )
 
     private var pendingFollowUpListening = false
     private var pendingStartMicAfterPermission = false
+    private var rawStagedPreview: ParsedKnowledgePreview? = null
+    private var pendingReplaceDocId: String? = null
 
     private val _events = MutableSharedFlow<YaduUiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<YaduUiEvent> = _events.asSharedFlow()
@@ -190,6 +231,31 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch(Dispatchers.IO) {
             YaduAlarmScheduler.rescheduleAllEnabled(appContext)
+            runCatching { developerKnowledgeEngine.ensureReady() }
+        }
+
+        viewModelScope.launch {
+            spotifyController.stateFlow.collect { snap ->
+                _uiState.update { state ->
+                    state.copy(
+                        spotifyMusic = SpotifyMusicUiState(
+                            userId = snap.userId,
+                            playlistUrl = snap.playlistUrl,
+                            playlistUri = snap.playlistUri,
+                            playlistId = snap.playlistId,
+                            playlistName = snap.playlistName,
+                            isDefaultPlaylist = snap.isDefaultPlaylist,
+                            connectionStatus = snap.connectionStatus.name,
+                            spotifyInstalled = snap.spotifyInstalled,
+                            isPlaying = snap.isPlaying,
+                            currentTrackTitle = snap.currentTrackTitle,
+                            currentTrackArtist = snap.currentTrackArtist,
+                            clientId = spotifyController.getConfiguredClientId(),
+                            statusMessage = snap.statusMessage
+                        )
+                    )
+                }
+            }
         }
 
         viewModelScope.launch {
@@ -274,6 +340,59 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+        }
+
+        viewModelScope.launch {
+            settingsRepo.settingsFlow
+                .map { it.activeProfileScopeId.ifBlank { "default" } }
+                .distinctUntilChanged()
+                .collectLatest { scopeId ->
+                    spotifyController.setActiveUser(scopeId)
+                    coroutineScope {
+                        launch {
+                            knowledgeEngine.observeDocuments(scopeId).collect { docs ->
+                                _uiState.update { state ->
+                                    state.copy(
+                                        knowledgeDocuments = docs.map { d ->
+                                            KnowledgeDocumentUi(
+                                                id = d.id,
+                                                profileScopeId = d.profileScopeId,
+                                                fileName = d.fileName,
+                                                fileType = d.fileType,
+                                                fileSizeBytes = d.fileSizeBytes,
+                                                status = d.status,
+                                                indexStatus = d.indexStatus,
+                                                enabled = d.enabled,
+                                                recordCount = d.recordCount,
+                                                worksheetNames = d.worksheetNames
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                        launch {
+                            knowledgeEngine.observeRecords(scopeId).collect { recs ->
+                                _uiState.update { state ->
+                                    state.copy(
+                                        knowledgeRecords = recs.map { r ->
+                                            KnowledgeRecordUi(
+                                                id = r.id,
+                                                documentId = r.documentId,
+                                                documentName = r.documentName,
+                                                worksheetOrSection = r.worksheetOrSection,
+                                                rowNumber = r.rowNumber,
+                                                normalizedCategory = r.normalizedCategory,
+                                                entityTitle = r.entityTitle,
+                                                content = r.content
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
         }
 
         viewModelScope.launch {
@@ -744,6 +863,395 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleOfflineOnly(enabled: Boolean) = settingsRepo.setOfflineOnlyMode(enabled)
+
+    // Personal Yadu Customization (Local Knowledge Base & SAF Document Ingestion)
+    fun togglePersonalKnowledge(enabled: Boolean) = settingsRepo.setPersonalKnowledgeEnabled(enabled)
+
+    fun changeProfileScope(scopeId: String) {
+        val clean = scopeId.trim().ifEmpty { "default" }
+        rawStagedPreview = null
+        settingsRepo.setActiveProfileScopeId(clean)
+        _uiState.update {
+            it.copy(
+                stagedKnowledgePreview = null,
+                knowledgeStatusMessage = "Active profile scope switched to '$clean'.",
+                knowledgeErrorMessage = ""
+            )
+        }
+    }
+
+    fun requestUploadExcel() {
+        pendingReplaceDocId = null
+        _events.tryEmit(YaduUiEvent.LaunchExcelPicker)
+    }
+
+    fun requestUploadDocument() {
+        pendingReplaceDocId = null
+        _events.tryEmit(YaduUiEvent.LaunchDocumentPicker)
+    }
+
+    fun requestReplaceKnowledgeDocument(docId: String) {
+        pendingReplaceDocId = docId
+        _events.tryEmit(YaduUiEvent.LaunchReplaceDocPicker(docId))
+    }
+
+    fun requestDownloadSampleExcel() {
+        _events.tryEmit(YaduUiEvent.CreateTemplateExcel(TemplateAndGuideGenerator.TEMPLATE_FILE_NAME))
+    }
+
+    fun requestDownloadPdfInstructions() {
+        _events.tryEmit(YaduUiEvent.CreatePdfGuide(TemplateAndGuideGenerator.PDF_GUIDE_FILE_NAME))
+    }
+
+    fun writeSampleExcelToUri(uri: Uri?) {
+        uri ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val bytes = TemplateAndGuideGenerator.generateSampleExcelBytes()
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: error("Unable to open destination file.")
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        knowledgeStatusMessage = "Saved ${TemplateAndGuideGenerator.TEMPLATE_FILE_NAME}.",
+                        knowledgeErrorMessage = ""
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(knowledgeErrorMessage = "Failed to export Excel template: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun writePdfGuideToUri(uri: Uri?) {
+        uri ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val bytes = TemplateAndGuideGenerator.generatePdfInstructionsBytes()
+                appContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(bytes)
+                    out.flush()
+                } ?: error("Unable to open destination file.")
+            }.onSuccess {
+                _uiState.update {
+                    it.copy(
+                        knowledgeStatusMessage = "Saved ${TemplateAndGuideGenerator.PDF_GUIDE_FILE_NAME}.",
+                        knowledgeErrorMessage = ""
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(knowledgeErrorMessage = "Failed to export PDF guide: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun handlePickedKnowledgeUri(uri: Uri?, replaceMode: Boolean = false) {
+        uri ?: return
+        val replaceId = if (replaceMode) pendingReplaceDocId else null
+        pendingReplaceDocId = null
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val name = resolveDisplayName(uri)
+                val bytes = readUriBytesBounded(uri)
+                val scopeId = settingsRepo.currentSettings().activeProfileScopeId.ifBlank { "default" }
+                knowledgeEngine.parseForPreview(
+                    fileName = name,
+                    bytes = bytes,
+                    profileScopeId = scopeId,
+                    replacingDocumentId = replaceId
+                )
+            }.onSuccess { preview ->
+                if (preview.records.isEmpty() && preview.duplicateCount == 0) {
+                    rawStagedPreview = null
+                    _uiState.update {
+                        it.copy(
+                            stagedKnowledgePreview = null,
+                            knowledgeStatusMessage = "",
+                            knowledgeErrorMessage = "No populated facts found in '${preview.document.fileName}' (${preview.skippedEmptyRows} blank/placeholder rows skipped)."
+                        )
+                    }
+                    return@onSuccess
+                }
+                rawStagedPreview = preview
+                _uiState.update {
+                    it.copy(
+                        stagedKnowledgePreview = KnowledgePreviewUi(
+                            document = KnowledgeDocumentUi(
+                                id = preview.document.id,
+                                profileScopeId = preview.document.profileScopeId,
+                                fileName = preview.document.fileName,
+                                fileType = preview.document.fileType,
+                                fileSizeBytes = preview.document.fileSizeBytes,
+                                status = preview.document.status,
+                                indexStatus = preview.document.indexStatus,
+                                enabled = preview.document.enabled,
+                                recordCount = preview.document.recordCount,
+                                worksheetNames = preview.document.worksheetNames
+                            ),
+                            records = preview.records.map { r ->
+                                KnowledgeRecordUi(
+                                    id = r.id,
+                                    documentId = r.documentId,
+                                    documentName = r.documentName,
+                                    worksheetOrSection = r.worksheetOrSection,
+                                    rowNumber = r.rowNumber,
+                                    normalizedCategory = r.normalizedCategory,
+                                    entityTitle = r.entityTitle,
+                                    content = r.content
+                                )
+                            },
+                            duplicateCount = preview.duplicateCount,
+                            skippedEmptyRows = preview.skippedEmptyRows,
+                            conflicts = preview.conflicts.map { c ->
+                                KnowledgeConflictUi(
+                                    id = c.id,
+                                    factKey = c.factKey,
+                                    existingContent = c.existingContent,
+                                    existingSource = c.existingSource,
+                                    incomingContent = c.incomingContent,
+                                    incomingSource = c.incomingSource
+                                )
+                            },
+                            replacingDocumentId = replaceId
+                        ),
+                        knowledgeStatusMessage = "Preview ready for '${preview.document.fileName}'. Review & tap Approve & Save.",
+                        knowledgeErrorMessage = ""
+                    )
+                }
+            }.onFailure { err ->
+                rawStagedPreview = null
+                _uiState.update {
+                    it.copy(
+                        stagedKnowledgePreview = null,
+                        knowledgeStatusMessage = "",
+                        knowledgeErrorMessage = err.message ?: "Failed to parse selected file."
+                    )
+                }
+            }
+        }
+    }
+
+    fun approveStagedPreview(selectedIds: Set<String>) {
+        val staged = rawStagedPreview ?: return
+        val replaceId = _uiState.value.stagedKnowledgePreview?.replacingDocumentId
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                knowledgeEngine.approveAndSave(
+                    preview = staged,
+                    selectedRecordIds = selectedIds,
+                    replacingDocumentId = replaceId
+                )
+            }.onSuccess {
+                rawStagedPreview = null
+                _uiState.update {
+                    it.copy(
+                        stagedKnowledgePreview = null,
+                        knowledgeStatusMessage = "Saved ${selectedIds.size} encrypted entries from '${staged.document.fileName}'.",
+                        knowledgeErrorMessage = ""
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(knowledgeErrorMessage = "Save failed: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun cancelStagedPreview() {
+        rawStagedPreview = null
+        _uiState.update {
+            it.copy(stagedKnowledgePreview = null, knowledgeStatusMessage = "Preview discarded.")
+        }
+    }
+
+    fun toggleKnowledgeDocumentEnabled(docId: String, enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            knowledgeEngine.toggleDocumentEnabled(docId, enabled)
+        }
+    }
+
+    fun reprocessKnowledgeDocument(docId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            knowledgeEngine.reprocessDocument(docId)
+            _uiState.update {
+                it.copy(knowledgeStatusMessage = "Reprocessed document index locally.", knowledgeErrorMessage = "")
+            }
+        }
+    }
+
+    fun deleteKnowledgeDocument(docId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            knowledgeEngine.deleteDocument(docId, deleteDerivedRecords = true)
+            _uiState.update {
+                it.copy(knowledgeStatusMessage = "Deleted document and its derived knowledge records.", knowledgeErrorMessage = "")
+            }
+        }
+    }
+
+    fun deleteKnowledgeRecord(recordId: String, documentId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            knowledgeEngine.deleteRecord(recordId, documentId)
+        }
+    }
+
+    fun rebuildKnowledgeIndex() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val scopeId = settingsRepo.currentSettings().activeProfileScopeId.ifBlank { "default" }
+            knowledgeEngine.rebuildIndex(scopeId)
+            _uiState.update {
+                it.copy(knowledgeStatusMessage = "Rebuilt Personal Knowledge index for '$scopeId'.", knowledgeErrorMessage = "")
+            }
+        }
+    }
+
+    fun clearKnowledgeBase() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val scopeId = settingsRepo.currentSettings().activeProfileScopeId.ifBlank { "default" }
+            knowledgeEngine.clearKnowledgeBase(scopeId)
+            rawStagedPreview = null
+            _uiState.update {
+                it.copy(
+                    stagedKnowledgePreview = null,
+                    knowledgeStatusMessage = "Cleared all uploaded documents and records for '$scopeId'.",
+                    knowledgeErrorMessage = ""
+                )
+            }
+        }
+    }
+
+    // Spotify My Favourite Music Controls
+    private fun currentScopeUserId(): String =
+        settingsRepo.currentSettings().activeProfileScopeId.ifBlank { "default" }
+
+    fun saveSpotifyPlaylist(rawUrl: String, isDefault: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.savePlaylistUrl(currentScopeUserId(), rawUrl, isDefault)
+        }
+    }
+
+    fun saveSpotifyClientId(clientId: String) {
+        spotifyController.saveClientId(clientId)
+        spotifyController.refreshUserState(currentScopeUserId())
+    }
+
+    fun connectSpotify() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.startSpotifyAuth(currentScopeUserId())
+        }
+    }
+
+    fun handleSpotifyAuthRedirect(uri: Uri?) {
+        uri ?: return
+        if (uri.scheme == "yadu" && uri.host == "spotify-callback") {
+            viewModelScope.launch(Dispatchers.IO) {
+                spotifyController.handleAuthRedirect(currentScopeUserId(), uri)
+            }
+        }
+    }
+
+    fun testSpotifyPlaylist() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.testPlaylist(currentScopeUserId())
+        }
+    }
+
+    fun playSpotifyFavouritePlaylist() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val online = onlineBridge.isNetworkAvailable() && !settingsRepo.currentSettings().offlineOnlyMode
+            val outcome = spotifyController.handleVoiceAction(
+                userId = currentScopeUserId(),
+                action = SpotifyVoiceAction.PLAY_FAVOURITE_PLAYLIST,
+                isOnline = online
+            )
+            _uiState.update {
+                it.copy(
+                    responseText = outcome.displayText,
+                    hasError = !outcome.success,
+                    statusDetail = if (outcome.success) "" else outcome.displayText
+                )
+            }
+            if (outcome.success) {
+                tts.speak(outcome.speechText, settingsRepo.currentSettings())
+            }
+        }
+    }
+
+    fun pauseSpotifyPlayback() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.handleVoiceAction(currentScopeUserId(), SpotifyVoiceAction.PAUSE_MUSIC, onlineBridge.isNetworkAvailable())
+        }
+    }
+
+    fun nextSpotifyTrack() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.handleVoiceAction(currentScopeUserId(), SpotifyVoiceAction.NEXT_SONG, onlineBridge.isNetworkAvailable())
+        }
+    }
+
+    fun previousSpotifyTrack() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.handleVoiceAction(currentScopeUserId(), SpotifyVoiceAction.PREVIOUS_SONG, onlineBridge.isNetworkAvailable())
+        }
+    }
+
+    fun disconnectSpotify() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.disconnect(currentScopeUserId())
+        }
+    }
+
+    fun removeSpotifyPlaylist() {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.removePlaylist(currentScopeUserId())
+        }
+    }
+
+    fun toggleDefaultSpotifyPlaylist(enabled: Boolean) {
+        viewModelScope.launch(Dispatchers.IO) {
+            spotifyController.setDefaultPlaylistEnabled(currentScopeUserId(), enabled)
+        }
+    }
+
+    fun installSpotifyApp() {
+        spotifyController.openInstallSpotifyPage()
+    }
+
+    private fun resolveDisplayName(uri: Uri): String {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (idx >= 0 && cursor.moveToFirst()) {
+                val n = cursor.getString(idx)
+                if (!n.isNullOrBlank()) return n
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "document.xlsx" } ?: "document.xlsx"
+    }
+
+    private fun readUriBytesBounded(uri: Uri): ByteArray {
+        val max = DocumentIngestionParser.MAX_FILE_SIZE_BYTES
+        val baos = ByteArrayOutputStream()
+        appContext.contentResolver.openInputStream(uri)?.use { input ->
+            val buf = ByteArray(8192)
+            var total = 0L
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > max) {
+                    throw IllegalArgumentException("File exceeds the 10 MB safety limit.")
+                }
+                baos.write(buf, 0, read)
+            }
+        } ?: throw IllegalArgumentException("Unable to read selected file.")
+        return baos.toByteArray()
+    }
 
     override fun onCleared() {
         try {

@@ -8,12 +8,17 @@ import com.ankityadav.yadu.calling.CallingManager
 import com.ankityadav.yadu.calling.ContactMatch
 import com.ankityadav.yadu.core.BrainResult
 import com.ankityadav.yadu.core.DeveloperIdentity
+import com.ankityadav.yadu.core.SpotifyBridge
+import com.ankityadav.yadu.core.SpotifyIntentParser
 import com.ankityadav.yadu.core.YaduSettings
 import com.ankityadav.yadu.devicecontrol.PhoneControlManager
+import com.ankityadav.yadu.memory.DeveloperKnowledgeEngine
 import com.ankityadav.yadu.memory.PersonalAlarmEntity
+import com.ankityadav.yadu.memory.PersonalKnowledgeEngine
 import com.ankityadav.yadu.memory.PersonalMemoryEngine
 import com.ankityadav.yadu.memory.YaduDatabase
 import com.ankityadav.yadu.online.OnlineAssistantBridge
+import com.ankityadav.yadu.online.SpotifyController
 import com.ankityadav.yadu.whatsapp.WhatsAppController
 import kotlinx.coroutines.runBlocking
 import java.text.SimpleDateFormat
@@ -37,6 +42,10 @@ class LocalIntelligenceEngine(
     private val onlineBridge: OnlineAssistantBridge = OnlineAssistantBridge(context),
     private val routineExecutor: RoutineExecutor = RoutineExecutor(context, phoneControl),
     private val memoryEngine: PersonalMemoryEngine = PersonalMemoryEngine(context),
+    private val knowledgeEngine: PersonalKnowledgeEngine = PersonalKnowledgeEngine(context),
+    private val developerKnowledge: DeveloperKnowledgeEngine = DeveloperKnowledgeEngine(context),
+    private val spotifyBridge: SpotifyBridge = SpotifyController(context),
+    private val ragEngine: PersonalRagEngine = PersonalRagEngine(context, knowledgeEngine, memoryEngine),
     private val modelManager: LocalModelManager = LocalModelManager(context)
 ) {
     private var pendingFlow: PendingFlow? = null
@@ -162,7 +171,13 @@ class LocalIntelligenceEngine(
             null -> Unit
         }
 
-        // 2. Developer Identity (Offline)
+        // 2. Permanent Local Developer Knowledge Database (YaduDeveloperKnowledge - Verified Only)
+        val devMatch = runBlocking {
+            runCatching { developerKnowledge.answerQuestion(effectiveRaw, preferHindi = isHindi) }.getOrNull()
+        }
+        if (devMatch != null) {
+            return BrainResult("developer_knowledge", devMatch.answer, devMatch.answer)
+        }
         if (lower.contains("who developed") || lower.contains("who created") ||
             lower.contains("who made you") || lower.contains("who built you") ||
             lower.contains("your developer") || lower.contains("tumhe kisne banaya") ||
@@ -172,8 +187,47 @@ class LocalIntelligenceEngine(
             return BrainResult("developer_identity", reply, reply)
         }
 
-        // 3. Personal Memory Queries (Offline)
+        // 2.5 High-Priority Spotify Favourite Playlist & Music Playback Control
+        // Runs BEFORE YouTube song search so "Play music" / "Gaane baja do" never triggers random YouTube results.
+        SpotifyIntentParser.detectVoiceAction(effectiveRaw)?.let { musicAction ->
+            if (settings.offlineOnlyMode) {
+                return BrainResult(
+                    "offline_only",
+                    "Offline-Only Mode is active in Privacy Settings.",
+                    "Offline-Only Mode is active.",
+                    actionSuccess = false
+                )
+            }
+            val scopeId = settings.activeProfileScopeId.ifBlank { "default" }
+            val outcome = spotifyBridge.handleVoiceAction(
+                userId = scopeId,
+                action = musicAction,
+                isOnline = effectiveOnline
+            )
+            return BrainResult(
+                intent = outcome.intentTag,
+                displayText = outcome.displayText,
+                speechText = outcome.speechText,
+                actionSuccess = outcome.success
+            )
+        }
+
+        // 3. Personal Memory & Knowledge Queries (Offline)
         if (Regex("\\b(what do you remember|mere baare mein|my profile|my projects|my skills)\\b").containsMatchIn(lower)) {
+            if (settings.personalKnowledgeEnabled &&
+                !Regex("\\bwhat do you remember\\b").containsMatchIn(lower)
+            ) {
+                val ragOutcome = runBlocking {
+                    runCatching {
+                        if (ragEngine.hasDocumentsForScope(settings.activeProfileScopeId)) {
+                            ragEngine.answerQuestion(effectiveRaw, settings, isHindi)
+                        } else null
+                    }.getOrNull()
+                }
+                if (ragOutcome != null && ragOutcome.matched) {
+                    return BrainResult(ragOutcome.intent, ragOutcome.answerText, ragOutcome.speechText)
+                }
+            }
             if (!settings.memoryEnabled) {
                 val msg = "Personal Memory is turned off in Settings."
                 return BrainResult("memory_disabled", msg, msg)
@@ -196,11 +250,17 @@ class LocalIntelligenceEngine(
             return BrainResult("memory_recall", summary, summary)
         }
 
-        // 4. Compound YouTube / Song Play & Search Commands
+        // 4. Compound YouTube / Specific Song Play & Search Commands
         val hasYouTube = Regex("\\b(youtube|you\\s*tube|yt)\\b").containsMatchIn(lower)
         val hasSearchOrPlay = Regex("\\b(search|dhundo|chalao|play|bajao|sunao|video|song|songs|gaana|gana|music|find|look\\s+up)\\b")
             .containsMatchIn(lower)
-        if ((hasYouTube && hasSearchOrPlay) || Regex("^(?:play|bajao|sunao)\\s+(?:a\\s+|any\\s+)?(?:song|music|gaana)\\b").containsMatchIn(lower)) {
+        val specificYouTubeSongRequest = !lower.contains("spotify") &&
+            !lower.contains("playlist") &&
+            !lower.contains("favourite") &&
+            !lower.contains("favorite") &&
+            Regex("^(?:play|bajao|sunao)\\s+(?!my\\b|music\\b|songs?\\b|gaane\\b|gaana\\b)[a-z0-9\\s]{2,40}\\b(?:song|songs|gaana|video)\\b")
+                .containsMatchIn(lower)
+        if ((hasYouTube && hasSearchOrPlay) || specificYouTubeSongRequest) {
             if (settings.offlineOnlyMode) {
                 return BrainResult("offline_only", "Offline-Only Mode is active in Privacy Settings.", "Offline-Only Mode is active.", actionSuccess = false)
             }
@@ -624,6 +684,26 @@ class LocalIntelligenceEngine(
             val ok = onlineBridge.searchWeb("weather in $city")
             val msg = if (ok) "Opening weather results for $city." else "Unable to check weather right now."
             return BrainResult("weather", msg, msg, actionSuccess = ok)
+        }
+
+        // 19. Personal Knowledge Base RAG (Offline-first document intelligence)
+        if (PersonalRagPureEngine.isPersonalQuestion(effectiveRaw)) {
+            val rag = runBlocking {
+                runCatching { ragEngine.answerQuestion(effectiveRaw, settings, isHindi) }.getOrNull()
+            }
+            if (rag != null) {
+                val hasDocs = runBlocking {
+                    runCatching { ragEngine.hasDocumentsForScope(settings.activeProfileScopeId) }.getOrDefault(false)
+                }
+                if (rag.matched || hasDocs) {
+                    return BrainResult(
+                        intent = rag.intent,
+                        displayText = rag.answerText,
+                        speechText = rag.speechText,
+                        actionSuccess = rag.matched
+                    )
+                }
+            }
         }
 
         val fallback = if (isHindi) {

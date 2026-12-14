@@ -128,6 +128,77 @@ data class LocalModelEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "knowledge_documents")
+data class KnowledgeDocumentEntity(
+    @PrimaryKey val id: String,
+    val profileScopeId: String = "default",
+    val fileName: String,
+    val fileType: String, // xlsx, csv, docx, txt, pdf
+    val fileSizeBytes: Long,
+    val status: String = "indexed", // indexed, error, disabled
+    val indexStatus: String = "indexed", // indexed, stale, pending
+    val enabled: Boolean = true,
+    val recordCount: Int = 0,
+    val worksheetNamesCsv: String = "",
+    val errorMessage: String = "",
+    val uploadedAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "knowledge_records")
+data class KnowledgeRecordEntity(
+    @PrimaryKey val id: String,
+    val profileScopeId: String = "default",
+    val documentId: String,
+    val documentName: String,
+    val fileType: String,
+    val worksheetOrSection: String,
+    val rowNumber: Int,
+    val fieldKey: String,
+    val factKey: String,
+    val normalizedCategory: String,
+    val entityTitle: String,
+    val encryptedContent: String,
+    val encryptedFieldsJson: String,
+    val tagsCsv: String,
+    val tokensCsv: String,
+    val dateHint: String = "",
+    val approved: Boolean = true,
+    val enabled: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "developer_knowledge")
+data class DeveloperKnowledgeEntity(
+    @PrimaryKey val id: String,
+    val question: String,
+    val alternativeQuestions: String,
+    val answer: String,
+    val category: String,
+    val language: String,
+    val isVerified: Boolean = true,
+    val isPublic: Boolean = true,
+    val scope: String = "PUBLIC_DEVELOPER_KNOWLEDGE",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "spotify_settings")
+data class SpotifySettingsEntity(
+    @PrimaryKey val id: String,
+    val userId: String,
+    val playlistUrl: String,
+    val playlistUri: String,
+    val playlistId: String,
+    val playlistName: String = "",
+    val isDefault: Boolean = false,
+    val isEnabled: Boolean = true,
+    val connectionStatus: String = "DISCONNECTED",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface YaduMemoryDao {
     @Query("SELECT * FROM conversations ORDER BY timestamp DESC LIMIT 200")
@@ -228,6 +299,90 @@ interface YaduMemoryDao {
 
     @Query("DELETE FROM local_models WHERE id = :id")
     suspend fun deleteLocalModel(id: String)
+
+    // Personal Knowledge Base Documents & Records
+    @Query("SELECT * FROM knowledge_documents WHERE profileScopeId = :scopeId ORDER BY uploadedAt DESC")
+    fun observeKnowledgeDocuments(scopeId: String): Flow<List<KnowledgeDocumentEntity>>
+
+    @Query("SELECT * FROM knowledge_documents ORDER BY uploadedAt DESC")
+    fun observeAllKnowledgeDocuments(): Flow<List<KnowledgeDocumentEntity>>
+
+    @Query("SELECT * FROM knowledge_documents WHERE profileScopeId = :scopeId AND enabled = 1")
+    suspend fun getEnabledKnowledgeDocumentsOnce(scopeId: String): List<KnowledgeDocumentEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKnowledgeDocument(doc: KnowledgeDocumentEntity)
+
+    @Query("UPDATE knowledge_documents SET enabled = :enabled, status = :status, updatedAt = :updatedAt WHERE id = :docId")
+    suspend fun updateKnowledgeDocumentEnabled(docId: String, enabled: Boolean, status: String, updatedAt: Long)
+
+    @Query("UPDATE knowledge_documents SET indexStatus = :indexStatus, updatedAt = :updatedAt WHERE id = :docId")
+    suspend fun updateKnowledgeDocumentIndexStatus(docId: String, indexStatus: String, updatedAt: Long)
+
+    @Query("UPDATE knowledge_documents SET recordCount = :count, updatedAt = :updatedAt WHERE id = :docId")
+    suspend fun updateKnowledgeDocumentRecordCount(docId: String, count: Int, updatedAt: Long)
+
+    @Query("DELETE FROM knowledge_documents WHERE id = :docId")
+    suspend fun deleteKnowledgeDocument(docId: String)
+
+    @Query("DELETE FROM knowledge_documents WHERE profileScopeId = :scopeId")
+    suspend fun clearKnowledgeDocumentsByScope(scopeId: String)
+
+    @Query("SELECT * FROM knowledge_records WHERE profileScopeId = :scopeId ORDER BY updatedAt DESC")
+    fun observeKnowledgeRecords(scopeId: String): Flow<List<KnowledgeRecordEntity>>
+
+    @Query("SELECT * FROM knowledge_records WHERE profileScopeId = :scopeId ORDER BY updatedAt DESC")
+    suspend fun getKnowledgeRecordsOnce(scopeId: String): List<KnowledgeRecordEntity>
+
+    @Query("SELECT * FROM knowledge_records WHERE documentId = :docId")
+    suspend fun getKnowledgeRecordsByDocumentOnce(docId: String): List<KnowledgeRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKnowledgeRecords(records: List<KnowledgeRecordEntity>)
+
+    @Query("UPDATE knowledge_records SET enabled = :enabled, updatedAt = :updatedAt WHERE documentId = :docId")
+    suspend fun updateKnowledgeRecordsEnabledByDoc(docId: String, enabled: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM knowledge_records WHERE documentId = :docId")
+    suspend fun deleteKnowledgeRecordsByDocument(docId: String)
+
+    @Query("DELETE FROM knowledge_records WHERE id = :recordId")
+    suspend fun deleteKnowledgeRecordById(recordId: String)
+
+    @Query("DELETE FROM knowledge_records WHERE profileScopeId = :scopeId")
+    suspend fun clearKnowledgeRecordsByScope(scopeId: String)
+
+    // Permanent Public Developer Knowledge Database (YaduDeveloperKnowledge)
+    @Query("SELECT * FROM developer_knowledge WHERE isPublic = 1 AND isVerified = 1 ORDER BY id ASC")
+    fun observeDeveloperKnowledge(): Flow<List<DeveloperKnowledgeEntity>>
+
+    @Query("SELECT * FROM developer_knowledge WHERE isPublic = 1 AND isVerified = 1 AND scope = :scope ORDER BY id ASC")
+    suspend fun getVerifiedPublicDeveloperKnowledgeOnce(scope: String): List<DeveloperKnowledgeEntity>
+
+    @Query("SELECT * FROM developer_knowledge WHERE isPublic = 1 AND isVerified = 1 AND category = :category ORDER BY id ASC")
+    suspend fun getDeveloperKnowledgeByCategoryOnce(category: String): List<DeveloperKnowledgeEntity>
+
+    @Query("SELECT * FROM developer_knowledge WHERE isPublic = 1 AND isVerified = 1 AND (question LIKE :pattern OR alternativeQuestions LIKE :pattern OR answer LIKE :pattern)")
+    suspend fun searchDeveloperKnowledge(pattern: String): List<DeveloperKnowledgeEntity>
+
+    @Query("SELECT COUNT(*) FROM developer_knowledge")
+    suspend fun getDeveloperKnowledgeCount(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDeveloperKnowledgeAll(items: List<DeveloperKnowledgeEntity>)
+
+    // Multi-User Isolated Spotify Favourite Playlist Settings
+    @Query("SELECT * FROM spotify_settings WHERE userId = :userId LIMIT 1")
+    fun observeSpotifySettings(userId: String): Flow<SpotifySettingsEntity?>
+
+    @Query("SELECT * FROM spotify_settings WHERE userId = :userId LIMIT 1")
+    suspend fun getSpotifySettingsOnce(userId: String): SpotifySettingsEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSpotifySettings(settings: SpotifySettingsEntity)
+
+    @Query("DELETE FROM spotify_settings WHERE userId = :userId")
+    suspend fun deleteSpotifySettings(userId: String)
 }
 
 @Database(
@@ -241,9 +396,13 @@ interface YaduMemoryDao {
         PendingMemoryEntity::class,
         TrustedContactEntity::class,
         PersonalAlarmEntity::class,
-        LocalModelEntity::class
+        LocalModelEntity::class,
+        KnowledgeDocumentEntity::class,
+        KnowledgeRecordEntity::class,
+        DeveloperKnowledgeEntity::class,
+        SpotifySettingsEntity::class
     ],
-    version = 2,
+    version = 4,
     exportSchema = false
 )
 abstract class YaduDatabase : RoomDatabase() {
@@ -252,6 +411,95 @@ abstract class YaduDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: YaduDatabase? = null
+
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS developer_knowledge (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        question TEXT NOT NULL,
+                        alternativeQuestions TEXT NOT NULL,
+                        answer TEXT NOT NULL,
+                        category TEXT NOT NULL,
+                        language TEXT NOT NULL,
+                        isVerified INTEGER NOT NULL,
+                        isPublic INTEGER NOT NULL,
+                        scope TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS spotify_settings (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        userId TEXT NOT NULL,
+                        playlistUrl TEXT NOT NULL,
+                        playlistUri TEXT NOT NULL,
+                        playlistId TEXT NOT NULL,
+                        playlistName TEXT NOT NULL,
+                        isDefault INTEGER NOT NULL,
+                        isEnabled INTEGER NOT NULL,
+                        connectionStatus TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS knowledge_documents (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        profileScopeId TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        fileType TEXT NOT NULL,
+                        fileSizeBytes INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        indexStatus TEXT NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        recordCount INTEGER NOT NULL,
+                        worksheetNamesCsv TEXT NOT NULL,
+                        errorMessage TEXT NOT NULL,
+                        uploadedAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS knowledge_records (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        profileScopeId TEXT NOT NULL,
+                        documentId TEXT NOT NULL,
+                        documentName TEXT NOT NULL,
+                        fileType TEXT NOT NULL,
+                        worksheetOrSection TEXT NOT NULL,
+                        rowNumber INTEGER NOT NULL,
+                        fieldKey TEXT NOT NULL,
+                        factKey TEXT NOT NULL,
+                        normalizedCategory TEXT NOT NULL,
+                        entityTitle TEXT NOT NULL,
+                        encryptedContent TEXT NOT NULL,
+                        encryptedFieldsJson TEXT NOT NULL,
+                        tagsCsv TEXT NOT NULL,
+                        tokensCsv TEXT NOT NULL,
+                        dateHint TEXT NOT NULL,
+                        approved INTEGER NOT NULL,
+                        enabled INTEGER NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -358,7 +606,7 @@ abstract class YaduDatabase : RoomDatabase() {
                     YaduDatabase::class.java,
                     "yadu_local_memory.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

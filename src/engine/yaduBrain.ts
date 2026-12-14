@@ -1,5 +1,8 @@
+import { queryDeveloperKnowledge } from './developerKnowledge';
 import { parseAndConvertText, solveSmartMath } from './mathAndUnits';
 import { retrieveRelevantMemories } from './memoryEngine';
+import { isPersonalKnowledgeQuestion, queryPersonalKnowledgeBase } from './personalRagEngine';
+import { detectSpotifyVoiceAction, resolveSpotifyConfigForUser } from './spotifyMusic';
 import type { BrainContext, BrainOutput, ContactItem, YaduSettings } from './types';
 
 export const DEVELOPER_INFO = {
@@ -461,9 +464,23 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
-  // 2. Developer Identity (100% local & offline)
+  // 2. Permanent Local YaduDeveloperKnowledge Database (100% local & offline)
+  const devMatch = queryDeveloperKnowledge(query, lang === 'hi');
+  if (devMatch) {
+    const outLang: 'en' | 'hi' = devMatch.language === 'en' ? 'en' : 'hi';
+    return {
+      intent: 'developer_identity',
+      language: outLang,
+      replyText: devMatch.answer,
+      speechText: devMatch.answer,
+      nextPendingFlow: null,
+      sideEffects: [],
+      actionSummary: `Developer DB: ${devMatch.category}`,
+    };
+  }
+
   if (
-    /who\s+(developed|created|made|built)\s+you|who\s+is\s+your\s+(developer|creator|maker|founder)|tumhe\s+kisne\s+banaya|kisne\s+develop\s+kiya|developer\s+kaun|ankit\s+yadav/.test(
+    /who\s+(developed|created|made|built)\s+you|who\s+is\s+your\s+(developer|creator|maker|founder|owner)|tumhe\s+kisne\s+banaya|kisne\s+develop\s+kiya|developer\s+kaun|ankit\s+yadav/.test(
       lower,
     )
   ) {
@@ -479,12 +496,167 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
     };
   }
 
+  // 2.5 High-Priority Spotify Favourite Music Controls (Always evaluated before YouTube & generic apps)
+  const spotifyAction = detectSpotifyVoiceAction(query);
+  if (spotifyAction) {
+    if (ctx.settings.offlineOnlyMode) {
+      const msg = toneReply(
+        lang === 'hi'
+          ? 'Offline-Only Privacy Mode active hai. Spotify playlist chalane ke liye Privacy Settings mein Offline-Only Mode off karein.'
+          : 'Offline-Only Mode is active in Privacy Settings. Disable it to stream your Spotify playlist.',
+      );
+      return {
+        intent: 'offline_only_blocked',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+      };
+    }
+
+    const scopeId = ctx.settings.activeProfileScopeId || 'default';
+    const spotifyConfig = resolveSpotifyConfigForUser(ctx.spotifyConfigs || {}, scopeId);
+    const hasPlaylist = Boolean(spotifyConfig.playlistId && spotifyConfig.isEnabled);
+
+    if (
+      !hasPlaylist &&
+      (spotifyAction === 'PLAY_FAVOURITE_PLAYLIST' ||
+        spotifyAction === 'SHUFFLE_PLAYLIST' ||
+        (spotifyAction === 'RESUME_MUSIC' && !ctx.spotifyPlayback?.activePlaylistId))
+    ) {
+      const msg = 'Please add your favourite Spotify playlist in Settings.';
+      return {
+        intent: 'spotify_missing_playlist',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        actionSummary: 'Spotify playlist missing',
+      };
+    }
+
+    if (spotifyConfig.connectionStatus !== 'CONNECTED') {
+      const msg = 'Please connect your Spotify account first.';
+      return {
+        intent: 'spotify_disconnected',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        actionSummary: 'Spotify disconnected',
+      };
+    }
+
+    const needsStreamingInternet =
+      spotifyAction === 'PLAY_FAVOURITE_PLAYLIST' ||
+      spotifyAction === 'SHUFFLE_PLAYLIST' ||
+      spotifyAction === 'RESUME_MUSIC' ||
+      spotifyAction === 'NEXT_SONG' ||
+      spotifyAction === 'PREVIOUS_SONG';
+
+    if (needsStreamingInternet && !effectiveOnline) {
+      const msg =
+        lang === 'hi'
+          ? 'Internet connection available nahi hai. Spotify playlist stream karne ke liye internet connect karein.'
+          : 'Internet is unavailable. Connect to the internet to stream your Spotify playlist.';
+      return {
+        intent: 'spotify_no_internet',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        actionSummary: 'Internet required for Spotify',
+      };
+    }
+
+    if (
+      spotifyAction === 'PLAY_FAVOURITE_PLAYLIST' &&
+      ctx.spotifyPlayback?.isPlaying &&
+      !ctx.spotifyPlayback?.isPaused &&
+      ctx.spotifyPlayback?.activePlaylistId === spotifyConfig.playlistId
+    ) {
+      const msg = 'Your favourite playlist is already playing.';
+      return {
+        intent: 'spotify_already_playing',
+        language: lang,
+        replyText: msg,
+        speechText: msg,
+        nextPendingFlow: null,
+        sideEffects: [],
+        actionSummary: `Already playing ${spotifyConfig.playlistName || 'Favourite Playlist'}`,
+      };
+    }
+
+    const replyByAction: Record<typeof spotifyAction, string> = {
+      PLAY_FAVOURITE_PLAYLIST: 'Playing your favourite playlist.',
+      SHUFFLE_PLAYLIST: 'Shuffling your favourite playlist.',
+      RESUME_MUSIC: 'Resuming your music.',
+      PAUSE_MUSIC: 'Paused music.',
+      STOP_MUSIC: 'Stopped music playback.',
+      NEXT_SONG: 'Playing the next song.',
+      PREVIOUS_SONG: 'Playing the previous song.',
+    };
+
+    const reply = replyByAction[spotifyAction];
+    return {
+      intent: `spotify_${spotifyAction.toLowerCase()}`,
+      language: lang,
+      replyText: reply,
+      speechText: reply,
+      nextPendingFlow: null,
+      sideEffects: [
+        {
+          type: 'spotify_action',
+          action: spotifyAction,
+          playlistId: spotifyConfig.playlistId,
+          playlistUri: spotifyConfig.playlistUri,
+          playlistUrl: spotifyConfig.playlistUrl,
+          playlistName: spotifyConfig.playlistName || 'Favourite Playlist',
+        },
+      ],
+      actionSummary: `Spotify: ${spotifyConfig.playlistName || spotifyAction}`,
+    };
+  }
+
   // 3. Personal Memory & Profile Queries (100% local & offline)
   if (
     /\b(what\s+do\s+you\s+remember|mere\s+baare\s+mein|my\s+profile|my\s+projects|my\s+skills|remember\s+about\s+me)\b/.test(
       lower,
     )
   ) {
+    const scopeId = ctx.settings.activeProfileScopeId || 'default';
+    if (
+      ctx.settings.personalKnowledgeEnabled !== false &&
+      !/\b(what\s+do\s+you\s+remember|remember\s+about\s+me)\b/.test(lower) &&
+      ctx.knowledgeDocuments?.some((d) => d.profileScopeId === scopeId && d.enabled)
+    ) {
+      const rag = queryPersonalKnowledgeBase({
+        query,
+        profileScopeId: scopeId,
+        personalKnowledgeEnabled: true,
+        documents: ctx.knowledgeDocuments || [],
+        records: ctx.knowledgeRecords || [],
+        memories: ctx.memories || [],
+        userProfile: ctx.userProfile,
+        memoryEnabled: ctx.settings.memoryEnabled,
+        language: lang,
+      });
+      if (rag.matched) {
+        return {
+          intent: rag.intent,
+          language: lang,
+          replyText: rag.answerText,
+          speechText: rag.speechText,
+          nextPendingFlow: null,
+          sideEffects: [],
+          actionSummary: rag.citations[0]?.sourceLabel || 'Personal Knowledge Base',
+        };
+      }
+    }
     if (!ctx.settings.memoryEnabled) {
       const msg = 'Personal Memory is currently disabled in Settings.';
       return { intent: 'memory_disabled', language: lang, replyText: msg, speechText: msg, nextPendingFlow: null, sideEffects: [] };
@@ -1059,7 +1231,7 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   const hasYouTube = /\b(youtube|you\s*tube|yt)\b/.test(lower);
   const isYoutubeSearch =
     (hasYouTube && /\b(search|play|dhundho|dhundo|dikhao|chalao|bajao|sunao|lectures?|video|songs?|gaana|gana|music|find)\b/.test(lower)) ||
-    /^(?:play|bajao|sunao)\s+(?:a\s+|any\s+)?(?:song|music|gaana)\b/.test(lower);
+    (/^(?:play|bajao|sunao)\s+(?:a\s+|any\s+)?(?:song|gaana)\b/.test(lower) && /\b(by|from|ka|ki|ke)\b/.test(lower));
   const isChromeGoogle =
     !hasYouTube &&
     (/chrome\b.*\bsearch\b|google\s*(?:par|pe|on|mein|search)\b|^(?:search|find|look\s+up|google)\s+/.test(lower));
@@ -1248,6 +1420,38 @@ export function processYaduCommand(rawInput: string, ctx: BrainContext): BrainOu
   if (/motivat|inspire/.test(lower)) {
     const quote = lang === 'hi' ? pickVaried(MOTIVATION_HI, histLen) : pickVaried(MOTIVATION_EN, histLen);
     return { intent: 'motivation', language: lang, replyText: quote, speechText: quote, nextPendingFlow: null, sideEffects: [] };
+  }
+
+  // 18. Personal Knowledge Base RAG (Document-driven personal Q&A, 100% local)
+  if (isPersonalKnowledgeQuestion(query)) {
+    const scopeId = ctx.settings.activeProfileScopeId || 'default';
+    const rag = queryPersonalKnowledgeBase({
+      query,
+      profileScopeId: scopeId,
+      personalKnowledgeEnabled: ctx.settings.personalKnowledgeEnabled !== false,
+      documents: ctx.knowledgeDocuments || [],
+      records: ctx.knowledgeRecords || [],
+      memories: ctx.memories || [],
+      userProfile: ctx.userProfile,
+      memoryEnabled: ctx.settings.memoryEnabled,
+      language: lang,
+    });
+    if (rag.matched || (ctx.knowledgeDocuments && ctx.knowledgeDocuments.some((d) => d.profileScopeId === scopeId))) {
+      return {
+        intent: rag.intent,
+        language: lang,
+        replyText: rag.answerText,
+        speechText: rag.speechText,
+        nextPendingFlow: null,
+        sideEffects: [],
+        actionSummary:
+          rag.citations.length > 0
+            ? rag.citations[0].sourceLabel
+            : rag.usedMemoryFallback
+              ? 'Personal Memory fallback'
+              : 'No matching KB record',
+      };
+    }
   }
 
   const fallbackMsg = toneReply(

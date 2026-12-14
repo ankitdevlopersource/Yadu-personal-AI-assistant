@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONTACTS, DEFAULT_DEVICE_STATE, DEFAULT_ROUTINES, DEFAULT_SETTINGS } from './defaults';
 import { evaluateMathExpression, parseAndConvertText } from './mathAndUnits';
-import { DEVELOPER_INFO, processYaduCommand, stripWakeWord } from './yaduBrain';
+import { processYaduCommand, stripWakeWord } from './yaduBrain';
 import type { BrainContext } from './types';
 
 function createBaseContext(overrides: Partial<BrainContext> = {}): BrainContext {
@@ -38,11 +38,13 @@ test('stripWakeWord extracts inline command after Hey Yadu', () => {
 test('developer identity works offline in Hindi and English', () => {
   const hi = processYaduCommand('Tumhe kisne banaya?', createBaseContext());
   assert.equal(hi.intent, 'developer_identity');
-  assert.equal(hi.replyText, DEVELOPER_INFO.replyHindi);
+  assert.match(hi.replyText, /Ankit Yadav/);
+  assert.match(hi.replyText, /YADU AI/);
 
   const en = processYaduCommand('Who developed you?', createBaseContext());
   assert.equal(en.intent, 'developer_identity');
-  assert.equal(en.replyText, DEVELOPER_INFO.replyEnglish);
+  assert.match(en.replyText, /Ankit Yadav/);
+  assert.match(en.replyText, /Founder & Lead Developer/);
 });
 
 test('calling workflow asks confirmation, handles duplicates, and confirms before placing call', () => {

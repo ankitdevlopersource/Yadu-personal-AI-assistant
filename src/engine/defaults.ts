@@ -221,6 +221,8 @@ export const DEFAULT_SETTINGS: YaduSettings = {
   offlineOnlyMode: false,
   memoryEnabled: true,
   memoryApprovalRequired: true,
+  personalKnowledgeEnabled: true,
+  activeProfileScopeId: 'default',
   notificationsEnabled: true,
   autoListenOnStartup: false,
   privacyNoCloudAudio: true,

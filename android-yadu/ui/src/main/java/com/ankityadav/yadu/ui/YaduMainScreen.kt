@@ -128,6 +128,64 @@ data class LocalModelUi(
     val description: String
 )
 
+data class KnowledgeDocumentUi(
+    val id: String,
+    val profileScopeId: String,
+    val fileName: String,
+    val fileType: String,
+    val fileSizeBytes: Long,
+    val status: String,
+    val indexStatus: String,
+    val enabled: Boolean,
+    val recordCount: Int,
+    val worksheetNames: List<String>
+)
+
+data class KnowledgeRecordUi(
+    val id: String,
+    val documentId: String,
+    val documentName: String,
+    val worksheetOrSection: String,
+    val rowNumber: Int,
+    val normalizedCategory: String,
+    val entityTitle: String,
+    val content: String
+)
+
+data class KnowledgeConflictUi(
+    val id: String,
+    val factKey: String,
+    val existingContent: String,
+    val existingSource: String,
+    val incomingContent: String,
+    val incomingSource: String
+)
+
+data class KnowledgePreviewUi(
+    val document: KnowledgeDocumentUi,
+    val records: List<KnowledgeRecordUi>,
+    val duplicateCount: Int,
+    val skippedEmptyRows: Int,
+    val conflicts: List<KnowledgeConflictUi>,
+    val replacingDocumentId: String? = null
+)
+
+data class SpotifyMusicUiState(
+    val userId: String = "default",
+    val playlistUrl: String = "",
+    val playlistUri: String = "",
+    val playlistId: String = "",
+    val playlistName: String = "",
+    val isDefaultPlaylist: Boolean = false,
+    val connectionStatus: String = "DISCONNECTED",
+    val spotifyInstalled: Boolean = false,
+    val isPlaying: Boolean = false,
+    val currentTrackTitle: String = "",
+    val currentTrackArtist: String = "",
+    val clientId: String = "",
+    val statusMessage: String = ""
+)
+
 data class YaduUiState(
     val mode: AssistantMode = AssistantMode.SLEEPING,
     val isOnline: Boolean = true,
@@ -153,7 +211,13 @@ data class YaduUiState(
     val localModels: List<LocalModelUi> = emptyList(),
     val modelDownloadProgress: Int? = null,
     val modelStatusMessage: String = "",
-    val llamaNativeReady: Boolean = false
+    val llamaNativeReady: Boolean = false,
+    val knowledgeDocuments: List<KnowledgeDocumentUi> = emptyList(),
+    val knowledgeRecords: List<KnowledgeRecordUi> = emptyList(),
+    val stagedKnowledgePreview: KnowledgePreviewUi? = null,
+    val knowledgeStatusMessage: String = "",
+    val knowledgeErrorMessage: String = "",
+    val spotifyMusic: SpotifyMusicUiState = SpotifyMusicUiState()
 )
 
 @Composable
@@ -190,7 +254,34 @@ fun YaduMainScreen(
     onSelectModel: (id: String) -> Unit = {},
     onDeleteModel: (id: String) -> Unit = {},
     onToggleOfflineOnly: (Boolean) -> Unit = {},
-    onTriggerRoutine: (String) -> Unit = {}
+    onTriggerRoutine: (String) -> Unit = {},
+    onTogglePersonalKnowledge: (Boolean) -> Unit = {},
+    onChangeProfileScope: (String) -> Unit = {},
+    onUploadExcel: () -> Unit = {},
+    onUploadDocx: () -> Unit = {},
+    onDownloadSampleExcel: () -> Unit = {},
+    onDownloadPdfInstructions: () -> Unit = {},
+    onApproveStagedPreview: (Set<String>) -> Unit = {},
+    onCancelStagedPreview: () -> Unit = {},
+    onToggleKnowledgeDoc: (String, Boolean) -> Unit = { _, _ -> },
+    onReprocessKnowledgeDoc: (String) -> Unit = {},
+    onReplaceKnowledgeDoc: (String) -> Unit = {},
+    onDeleteKnowledgeDoc: (String) -> Unit = {},
+    onDeleteKnowledgeRecord: (String, String) -> Unit = { _, _ -> },
+    onRebuildKnowledgeIndex: () -> Unit = {},
+    onClearKnowledgeBase: () -> Unit = {},
+    onSaveSpotifyPlaylist: (String, Boolean) -> Unit = { _, _ -> },
+    onSaveSpotifyClientId: (String) -> Unit = {},
+    onConnectSpotify: () -> Unit = {},
+    onTestSpotifyPlaylist: () -> Unit = {},
+    onPlaySpotifyPlaylist: () -> Unit = {},
+    onPauseSpotifyPlayback: () -> Unit = {},
+    onNextSpotifyTrack: () -> Unit = {},
+    onPreviousSpotifyTrack: () -> Unit = {},
+    onDisconnectSpotify: () -> Unit = {},
+    onRemoveSpotifyPlaylist: () -> Unit = {},
+    onToggleDefaultSpotifyPlaylist: (Boolean) -> Unit = {},
+    onInstallSpotifyApp: () -> Unit = {}
 ) {
     val settings = uiState.settings
     val mode = uiState.mode
@@ -259,7 +350,34 @@ fun YaduMainScreen(
                 onSelectModel = onSelectModel,
                 onDeleteModel = onDeleteModel,
                 onToggleOfflineOnly = onToggleOfflineOnly,
-                onTriggerRoutine = onTriggerRoutine
+                onTriggerRoutine = onTriggerRoutine,
+                onTogglePersonalKnowledge = onTogglePersonalKnowledge,
+                onChangeProfileScope = onChangeProfileScope,
+                onUploadExcel = onUploadExcel,
+                onUploadDocx = onUploadDocx,
+                onDownloadSampleExcel = onDownloadSampleExcel,
+                onDownloadPdfInstructions = onDownloadPdfInstructions,
+                onApproveStagedPreview = onApproveStagedPreview,
+                onCancelStagedPreview = onCancelStagedPreview,
+                onToggleKnowledgeDoc = onToggleKnowledgeDoc,
+                onReprocessKnowledgeDoc = onReprocessKnowledgeDoc,
+                onReplaceKnowledgeDoc = onReplaceKnowledgeDoc,
+                onDeleteKnowledgeDoc = onDeleteKnowledgeDoc,
+                onDeleteKnowledgeRecord = onDeleteKnowledgeRecord,
+                onRebuildKnowledgeIndex = onRebuildKnowledgeIndex,
+                onClearKnowledgeBase = onClearKnowledgeBase,
+                onSaveSpotifyPlaylist = onSaveSpotifyPlaylist,
+                onSaveSpotifyClientId = onSaveSpotifyClientId,
+                onConnectSpotify = onConnectSpotify,
+                onTestSpotifyPlaylist = onTestSpotifyPlaylist,
+                onPlaySpotifyPlaylist = onPlaySpotifyPlaylist,
+                onPauseSpotifyPlayback = onPauseSpotifyPlayback,
+                onNextSpotifyTrack = onNextSpotifyTrack,
+                onPreviousSpotifyTrack = onPreviousSpotifyTrack,
+                onDisconnectSpotify = onDisconnectSpotify,
+                onRemoveSpotifyPlaylist = onRemoveSpotifyPlaylist,
+                onToggleDefaultSpotifyPlaylist = onToggleDefaultSpotifyPlaylist,
+                onInstallSpotifyApp = onInstallSpotifyApp
             )
             return@MaterialTheme
         }
@@ -672,7 +790,34 @@ private fun YaduSettingsScreen(
     onSelectModel: (id: String) -> Unit,
     onDeleteModel: (id: String) -> Unit,
     onToggleOfflineOnly: (Boolean) -> Unit,
-    onTriggerRoutine: (String) -> Unit
+    onTriggerRoutine: (String) -> Unit,
+    onTogglePersonalKnowledge: (Boolean) -> Unit,
+    onChangeProfileScope: (String) -> Unit,
+    onUploadExcel: () -> Unit,
+    onUploadDocx: () -> Unit,
+    onDownloadSampleExcel: () -> Unit,
+    onDownloadPdfInstructions: () -> Unit,
+    onApproveStagedPreview: (Set<String>) -> Unit,
+    onCancelStagedPreview: () -> Unit,
+    onToggleKnowledgeDoc: (String, Boolean) -> Unit,
+    onReprocessKnowledgeDoc: (String) -> Unit,
+    onReplaceKnowledgeDoc: (String) -> Unit,
+    onDeleteKnowledgeDoc: (String) -> Unit,
+    onDeleteKnowledgeRecord: (String, String) -> Unit,
+    onRebuildKnowledgeIndex: () -> Unit,
+    onClearKnowledgeBase: () -> Unit,
+    onSaveSpotifyPlaylist: (String, Boolean) -> Unit,
+    onSaveSpotifyClientId: (String) -> Unit,
+    onConnectSpotify: () -> Unit,
+    onTestSpotifyPlaylist: () -> Unit,
+    onPlaySpotifyPlaylist: () -> Unit,
+    onPauseSpotifyPlayback: () -> Unit,
+    onNextSpotifyTrack: () -> Unit,
+    onPreviousSpotifyTrack: () -> Unit,
+    onDisconnectSpotify: () -> Unit,
+    onRemoveSpotifyPlaylist: () -> Unit,
+    onToggleDefaultSpotifyPlaylist: (Boolean) -> Unit,
+    onInstallSpotifyApp: () -> Unit
 ) {
     val settings = uiState.settings
     val perms = settings.permissions
@@ -681,9 +826,21 @@ private fun YaduSettingsScreen(
     var expandAlarms by remember { mutableStateOf(false) }
     var expandPersonality by remember { mutableStateOf(false) }
     var expandMemory by remember { mutableStateOf(false) }
+    var expandKnowledge by remember { mutableStateOf(false) }
     var expandModels by remember { mutableStateOf(false) }
     var expandRoutines by remember { mutableStateOf(false) }
     var expandPrivacy by remember { mutableStateOf(false) }
+    var expandSpotify by remember { mutableStateOf(false) }
+    var spotifyUrlDraft by remember(uiState.spotifyMusic.playlistUrl) { mutableStateOf(uiState.spotifyMusic.playlistUrl) }
+    var spotifyClientIdDraft by remember(uiState.spotifyMusic.clientId) { mutableStateOf(uiState.spotifyMusic.clientId) }
+    var showKnowledgeRecords by remember { mutableStateOf(false) }
+    var knowledgeSearch by remember { mutableStateOf("") }
+    var scopeDraft by remember(settings.activeProfileScopeId) { mutableStateOf(settings.activeProfileScopeId) }
+    var selectedPreviewIds by remember(uiState.stagedKnowledgePreview?.document?.id) {
+        mutableStateOf<Set<String>>(
+            uiState.stagedKnowledgePreview?.records?.map { it.id }?.toSet() ?: emptySet()
+        )
+    }
 
     // Contact form state
     var contactName by remember { mutableStateOf("") }
@@ -1354,6 +1511,357 @@ private fun YaduSettingsScreen(
                 color = Color(0xFF94A3B8),
                 fontSize = 11.sp
             )
+        }
+
+        // 8. Personal Yadu Customization (Document-Based Local Knowledge Base & RAG)
+        ExpandableSettingsCard(
+            title = "Personal Yadu Customization (${uiState.knowledgeDocuments.size} files)",
+            subtitle = "Upload Excel/DOCX/PDF/TXT, download template & PDF guide, preview & manage encrypted personal knowledge",
+            expanded = expandKnowledge,
+            accent = accent,
+            onToggleExpand = { expandKnowledge = !expandKnowledge }
+        ) {
+            Text(
+                "Your personal documents remain offline on your device, encrypted via Android Keystore AES-256-GCM, and are never uploaded externally.",
+                color = Color(0xFF34D399),
+                fontSize = 11.sp
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Enable Personal Knowledge", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Use approved Excel/DOCX facts in local YADU answers", color = Color(0xFF64748B), fontSize = 11.sp)
+                }
+                Switch(checked = settings.personalKnowledgeEnabled, onCheckedChange = onTogglePersonalKnowledge)
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.weight(1f)) {
+                    YaduInputField(value = scopeDraft, onValueChange = { scopeDraft = it }, label = "Profile Scope ID (default, work)")
+                }
+                OutlinedButton(onClick = { onChangeProfileScope(scopeDraft.trim().ifEmpty { "default" }) }) {
+                    Text("Apply", fontSize = 11.sp, color = accent)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDownloadSampleExcel, modifier = Modifier.weight(1f)) {
+                    Text("Download Sample Excel", fontSize = 11.sp, color = Color.White)
+                }
+                OutlinedButton(onClick = onDownloadPdfInstructions, modifier = Modifier.weight(1f)) {
+                    Text("Download PDF Instructions", fontSize = 11.sp, color = Color.White)
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onUploadExcel,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Upload Personal Excel", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = onUploadDocx,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("Upload DOCX Document", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (uiState.knowledgeStatusMessage.isNotBlank()) {
+                Text(uiState.knowledgeStatusMessage, color = Color(0xFF34D399), fontSize = 11.sp)
+            }
+            if (uiState.knowledgeErrorMessage.isNotBlank()) {
+                Text(uiState.knowledgeErrorMessage, color = Color(0xFFFB7185), fontSize = 11.sp)
+            }
+
+            // Preview Extracted Information (Approval Stage)
+            uiState.stagedKnowledgePreview?.let { preview ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF060812))
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        "Preview Extracted Information (${preview.document.fileName})",
+                        color = accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "${preview.records.size} entries ready · ${preview.duplicateCount} duplicates skipped · ${preview.skippedEmptyRows} blank/placeholder rows skipped",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp
+                    )
+                    if (preview.conflicts.isNotEmpty()) {
+                        Text(
+                            "Conflict Alert: ${preview.conflicts.size} entry updates differ from existing records (newer entry prioritized).",
+                            color = Color(0xFFFBBF24),
+                            fontSize = 11.sp
+                        )
+                    }
+                    preview.records.take(15).forEach { rec ->
+                        val isChecked = rec.id in selectedPreviewIds
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedPreviewIds = if (isChecked) selectedPreviewIds - rec.id else selectedPreviewIds + rec.id
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(if (isChecked) "[✓] " else "[ ] ", color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${rec.worksheetOrSection} · Row ${rec.rowNumber} · ${rec.entityTitle}", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                                Text(rec.content, color = Color.White, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onApproveStagedPreview(selectedPreviewIds) },
+                            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A))
+                        ) {
+                            Text("Approve & Save (${selectedPreviewIds.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        OutlinedButton(onClick = onCancelStagedPreview) {
+                            Text("Cancel", fontSize = 11.sp, color = Color.White)
+                        }
+                    }
+                }
+            }
+
+            // My Knowledge Files
+            Text("My Knowledge Files (${uiState.knowledgeDocuments.size})", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            if (uiState.knowledgeDocuments.isEmpty()) {
+                Text("No knowledge files uploaded for scope '${settings.activeProfileScopeId}'.", color = Color(0xFF64748B), fontSize = 11.sp)
+            } else {
+                uiState.knowledgeDocuments.forEach { doc ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF060812))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(doc.fileName, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text("${doc.fileType.uppercase()} · ${doc.recordCount} facts · ${doc.indexStatus}", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                            }
+                            Switch(checked = doc.enabled, onCheckedChange = { onToggleKnowledgeDoc(doc.id, it) })
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = { onReprocessKnowledgeDoc(doc.id) }) {
+                                Text("Reprocess", color = accent, fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { onReplaceKnowledgeDoc(doc.id) }) {
+                                Text("Replace", color = Color.White, fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { onDeleteKnowledgeDoc(doc.id) }) {
+                                Text("Delete", color = Color(0xFFFB7185), fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Manage Knowledge Base (Facts Inspector + Rebuild + Clear)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { showKnowledgeRecords = !showKnowledgeRecords }, modifier = Modifier.weight(1f)) {
+                    Text(if (showKnowledgeRecords) "Hide Records" else "Manage Knowledge Base (${uiState.knowledgeRecords.size})", fontSize = 11.sp, color = Color.White)
+                }
+                OutlinedButton(onClick = onRebuildKnowledgeIndex) {
+                    Text("Rebuild Knowledge Index", fontSize = 11.sp, color = accent)
+                }
+            }
+
+            if (showKnowledgeRecords) {
+                YaduInputField(value = knowledgeSearch, onValueChange = { knowledgeSearch = it }, label = "Search extracted records...")
+                val filteredRecs = uiState.knowledgeRecords.filter {
+                    knowledgeSearch.isBlank() ||
+                        it.content.contains(knowledgeSearch, ignoreCase = true) ||
+                        it.worksheetOrSection.contains(knowledgeSearch, ignoreCase = true) ||
+                        it.documentName.contains(knowledgeSearch, ignoreCase = true)
+                }
+                filteredRecs.take(12).forEach { rec ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF060812))
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("${rec.documentName} · ${rec.worksheetOrSection} · Row ${rec.rowNumber}", color = accent, fontSize = 10.sp)
+                            Text(rec.content, color = Color.White, fontSize = 11.sp)
+                        }
+                        TextButton(onClick = { onDeleteKnowledgeRecord(rec.id, rec.documentId) }) {
+                            Text("Del", color = Color(0xFFFB7185), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+
+            if (uiState.knowledgeDocuments.isNotEmpty() || uiState.knowledgeRecords.isNotEmpty()) {
+                OutlinedButton(onClick = onClearKnowledgeBase) {
+                    Text("Delete Uploaded Documents & Clear KB", color = Color(0xFFFB7185), fontSize = 11.sp)
+                }
+            }
+        }
+
+        // 9. My Favourite Music (Spotify Integration)
+        val spotify = uiState.spotifyMusic
+        ExpandableSettingsCard(
+            title = "My Favourite Music (${spotify.connectionStatus})",
+            subtitle = if (spotify.playlistName.isNotBlank()) {
+                "${spotify.playlistName} · ${if (spotify.isPlaying) "Playing" else "Spotify Ready"}"
+            } else if (spotify.playlistId.isNotBlank()) {
+                "Playlist configured · ${spotify.connectionStatus}"
+            } else {
+                "Connect Spotify & save your favourite playlist URL"
+            },
+            expanded = expandSpotify,
+            accent = accent,
+            onToggleExpand = { expandSpotify = !expandSpotify }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF060812))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "Connection: ${spotify.connectionStatus} · Spotify App: ${if (spotify.spotifyInstalled) "Installed" else "Not Installed"}",
+                    color = if (spotify.connectionStatus == "CONNECTED") Color(0xFF34D399) else Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Playlist: ${spotify.playlistName.ifBlank { if (spotify.playlistId.isNotBlank()) "Playlist ${spotify.playlistId}" else "Not Configured" }}",
+                    color = Color.White,
+                    fontSize = 12.sp
+                )
+                if (spotify.playlistUrl.isNotBlank()) {
+                    Text("Saved URL: ${spotify.playlistUrl}", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                }
+                Text(
+                    "Playback: ${if (spotify.isPlaying) "Playing" else "Idle"}${if (spotify.currentTrackTitle.isNotBlank()) " · ${spotify.currentTrackTitle}${if (spotify.currentTrackArtist.isNotBlank()) " — ${spotify.currentTrackArtist}" else ""}" else ""}",
+                    color = accent,
+                    fontSize = 11.sp
+                )
+                if (spotify.statusMessage.isNotBlank()) {
+                    Text(spotify.statusMessage, color = Color(0xFFCBD5E1), fontSize = 10.sp)
+                }
+            }
+
+            PermissionToggleRow(
+                title = "Default Favourite Playlist",
+                subtitle = "Use saved/default playlist for 'Play music' & 'Gaane baja do'",
+                checked = spotify.isDefaultPlaylist,
+                onCheckedChange = onToggleDefaultSpotifyPlaylist
+            )
+
+            YaduInputField(
+                value = spotifyUrlDraft,
+                onValueChange = { spotifyUrlDraft = it },
+                label = "Spotify Playlist URL (https://open.spotify.com/playlist/...)"
+            )
+            YaduInputField(
+                value = spotifyClientIdDraft,
+                onValueChange = { spotifyClientIdDraft = it },
+                label = "Spotify App Client ID (PKCE, optional if set in build)"
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        if (spotifyClientIdDraft.isNotBlank()) onSaveSpotifyClientId(spotifyClientIdDraft)
+                        onSaveSpotifyPlaylist(spotifyUrlDraft, spotify.isDefaultPlaylist)
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A))
+                ) {
+                    Text("Save Playlist", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (spotifyClientIdDraft.isNotBlank()) onSaveSpotifyClientId(spotifyClientIdDraft)
+                        onConnectSpotify()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (spotify.connectionStatus == "CONNECTED") "Reconnect Spotify" else "Connect Spotify",
+                        color = Color.White,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onTestSpotifyPlaylist, modifier = Modifier.weight(1f)) {
+                    Text("Test Playlist", color = accent, fontSize = 11.sp)
+                }
+                Button(
+                    onClick = onPlaySpotifyPlaylist,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1DB954), contentColor = Color(0xFF03040A))
+                ) {
+                    Text("Play Favourite Playlist", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            if (spotify.isPlaying || spotify.connectionStatus == "CONNECTED") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPreviousSpotifyTrack, modifier = Modifier.weight(1f)) {
+                        Text("Previous", color = Color.White, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = onPauseSpotifyPlayback, modifier = Modifier.weight(1f)) {
+                        Text("Pause", color = Color.White, fontSize = 11.sp)
+                    }
+                    OutlinedButton(onClick = onNextSpotifyTrack, modifier = Modifier.weight(1f)) {
+                        Text("Next", color = Color.White, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!spotify.spotifyInstalled) {
+                    OutlinedButton(onClick = onInstallSpotifyApp, modifier = Modifier.weight(1f)) {
+                        Text("Install Spotify", color = Color(0xFF1DB954), fontSize = 11.sp)
+                    }
+                }
+                if (spotify.connectionStatus == "CONNECTED") {
+                    OutlinedButton(onClick = onDisconnectSpotify, modifier = Modifier.weight(1f)) {
+                        Text("Disconnect Spotify", color = Color(0xFFFBBF24), fontSize = 11.sp)
+                    }
+                }
+                OutlinedButton(onClick = onRemoveSpotifyPlaylist, modifier = Modifier.weight(1f)) {
+                    Text("Remove Playlist", color = Color(0xFFFB7185), fontSize = 11.sp)
+                }
+            }
         }
 
         // ============================================================

@@ -19,6 +19,13 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
+
+        val spotifyClientId = (project.findProperty("YADU_SPOTIFY_CLIENT_ID") as? String)
+            ?: System.getenv("YADU_SPOTIFY_CLIENT_ID")
+            ?: ""
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${spotifyClientId.trim()}\"")
+        manifestPlaceholders["redirectSchemeName"] = "yadu"
+        manifestPlaceholders["redirectHostName"] = "spotify-callback"
     }
 
     val resolvedKeystore = System.getenv("YADU_KEYSTORE_PATH")
@@ -78,6 +85,7 @@ android {
 }
 
 dependencies {
+    implementation(fileTree(mapOf("dir" to "libs", "include" to listOf("*.aar", "*.jar"))))
     implementation(project(":core"))
     implementation(project(":voice"))
     implementation(project(":wakeword"))
@@ -94,6 +102,9 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.core:core-splashscreen:1.0.1")
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("com.spotify.android:auth:2.1.1")
+    implementation("com.google.code.gson:gson:2.11.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")

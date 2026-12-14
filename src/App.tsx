@@ -27,6 +27,13 @@ import {
   createAnkitOwnerMemories,
   createAnkitOwnerProfile,
 } from './engine/memoryEngine';
+import { rebuildKnowledgeIndexForRecords } from './engine/personalRagEngine';
+import {
+  SPOTIFY_DEFAULTS,
+  createDefaultSpotifyConfigsMap,
+  createInitialSpotifyConfigForUser,
+  resolveSpotifyConfigForUser,
+} from './engine/spotifyMusic';
 import { processYaduCommand, stripWakeWord } from './engine/yaduBrain';
 import type {
   AlarmItem,
@@ -36,6 +43,8 @@ import type {
   ContactItem,
   ConversationTurn,
   DeviceState,
+  KnowledgeDocument,
+  KnowledgeRecord,
   MemoryItem,
   NoteItem,
   OfflineModelId,
@@ -44,6 +53,8 @@ import type {
   PendingMemorySuggestion,
   PermissionSettings,
   ReminderItem,
+  SpotifyPlaybackState,
+  SpotifyUserMusicConfig,
   TaskItem,
   TimerItem,
   UserProfile,
@@ -64,6 +75,9 @@ interface PersistedSnapshot {
   userProfile: UserProfile;
   memories: MemoryItem[];
   pendingMemories: PendingMemorySuggestion[];
+  knowledgeDocuments: KnowledgeDocument[];
+  knowledgeRecords: KnowledgeRecord[];
+  spotifyConfigs: Record<string, SpotifyUserMusicConfig>;
   downloadedModelIds: OfflineModelId[];
 }
 
@@ -119,6 +133,24 @@ export default function App() {
   const [pendingMemories, setPendingMemories] = useState<PendingMemorySuggestion[]>(
     () => saved.pendingMemories || [],
   );
+  const [knowledgeDocuments, setKnowledgeDocuments] = useState<KnowledgeDocument[]>(
+    () => saved.knowledgeDocuments || [],
+  );
+  const [knowledgeRecords, setKnowledgeRecords] = useState<KnowledgeRecord[]>(
+    () => saved.knowledgeRecords || [],
+  );
+  const [spotifyConfigs, setSpotifyConfigs] = useState<Record<string, SpotifyUserMusicConfig>>(
+    () => saved.spotifyConfigs || createDefaultSpotifyConfigsMap(),
+  );
+  const [spotifyPlayback, setSpotifyPlayback] = useState<SpotifyPlaybackState>({
+    isPlaying: false,
+    isPaused: false,
+    isShuffling: false,
+    activePlaylistId: null,
+    trackTitle: '',
+    trackArtist: '',
+    lastError: '',
+  });
   const [models, setModels] = useState<OfflineModelOption[]>(() => {
     const ids = new Set<OfflineModelId>(saved.downloadedModelIds || ['yadu-rule-core']);
     return OFFLINE_MODELS.map((m) => ({ ...m, downloaded: ids.has(m.id) }));
@@ -160,11 +192,14 @@ export default function App() {
         userProfile,
         memories: settings.memoryEnabled ? memories : [],
         pendingMemories: settings.memoryEnabled ? pendingMemories : [],
+        knowledgeDocuments,
+        knowledgeRecords,
+        spotifyConfigs,
         downloadedModelIds: models.filter((m) => m.downloaded).map((m) => m.id),
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {}
-  }, [settings, contacts, notes, tasks, reminders, alarms, routines, history, userProfile, memories, pendingMemories, models]);
+  }, [settings, contacts, notes, tasks, reminders, alarms, routines, history, userProfile, memories, pendingMemories, knowledgeDocuments, knowledgeRecords, spotifyConfigs, models]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -462,6 +497,58 @@ export default function App() {
             if (target) executeRoutineActions(target);
             break;
           }
+          case 'spotify_action': {
+            if (effect.action === 'PLAY_FAVOURITE_PLAYLIST' || effect.action === 'SHUFFLE_PLAYLIST') {
+              setSpotifyPlayback({
+                isPlaying: true,
+                isPaused: false,
+                isShuffling: effect.action === 'SHUFFLE_PLAYLIST',
+                activePlaylistId: effect.playlistId,
+                trackTitle: effect.playlistName || SPOTIFY_DEFAULTS.playlistName,
+                trackArtist: 'Spotify Playlist',
+                lastError: '',
+              });
+              executeBrowserNavigation(
+                effect.playlistUrl,
+                'Spotify Playlist',
+                detectBrowserNavEnvironment(userInitiated),
+              );
+              setPendingWebAction({ label: 'Spotify Playlist', url: effect.playlistUrl });
+            } else if (effect.action === 'PAUSE_MUSIC') {
+              setSpotifyPlayback((prev) => ({ ...prev, isPaused: true, lastError: '' }));
+            } else if (effect.action === 'STOP_MUSIC') {
+              setSpotifyPlayback((prev) => ({
+                ...prev,
+                isPlaying: false,
+                isPaused: false,
+                lastError: '',
+              }));
+            } else if (effect.action === 'RESUME_MUSIC') {
+              setSpotifyPlayback((prev) => ({
+                ...prev,
+                isPlaying: true,
+                isPaused: false,
+                activePlaylistId: prev.activePlaylistId || effect.playlistId,
+                trackTitle: prev.trackTitle || effect.playlistName || SPOTIFY_DEFAULTS.playlistName,
+                trackArtist: prev.trackArtist || 'Spotify Playlist',
+                lastError: '',
+              }));
+            } else if (effect.action === 'NEXT_SONG' || effect.action === 'PREVIOUS_SONG') {
+              setSpotifyPlayback((prev) => ({
+                ...prev,
+                isPlaying: true,
+                isPaused: false,
+                activePlaylistId: prev.activePlaylistId || effect.playlistId,
+                trackTitle:
+                  effect.action === 'NEXT_SONG'
+                    ? `${effect.playlistName || 'Favourite Playlist'} · Next Track`
+                    : `${effect.playlistName || 'Favourite Playlist'} · Previous Track`,
+                trackArtist: 'Spotify Playlist',
+                lastError: '',
+              }));
+            }
+            break;
+          }
           case 'online_action': {
             if (effect.request.url) {
               const labelMap: Record<string, string> = {
@@ -548,6 +635,10 @@ export default function App() {
         history,
         userProfile,
         memories,
+        knowledgeDocuments,
+        knowledgeRecords,
+        spotifyConfigs,
+        spotifyPlayback,
         pendingFlow,
       });
 
@@ -606,6 +697,10 @@ export default function App() {
       history,
       userProfile,
       memories,
+      knowledgeDocuments,
+      knowledgeRecords,
+      spotifyConfigs,
+      spotifyPlayback,
       pendingFlow,
       handleSideEffects,
       speakResponse,
@@ -751,6 +846,9 @@ export default function App() {
       userProfile,
       memories,
       pendingMemories,
+      knowledgeDocuments,
+      knowledgeRecords,
+      spotifyConfigs,
       downloadedModelIds: models.filter((m) => m.downloaded).map((m) => m.id),
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -784,6 +882,9 @@ export default function App() {
       if (parsed.history) setHistory(parsed.history);
       if (parsed.userProfile) setUserProfile(parsed.userProfile);
       if (parsed.memories) setMemories(parsed.memories);
+      if (parsed.knowledgeDocuments) setKnowledgeDocuments(parsed.knowledgeDocuments);
+      if (parsed.knowledgeRecords) setKnowledgeRecords(parsed.knowledgeRecords);
+      if (parsed.spotifyConfigs) setSpotifyConfigs(parsed.spotifyConfigs);
       setLatestResponse('Backup restored locally.');
     } catch {
       setLatestResponse('Invalid backup JSON file.');
@@ -1024,8 +1125,247 @@ export default function App() {
         userProfile={userProfile}
         memories={memories}
         pendingMemories={pendingMemories}
+        knowledgeDocuments={knowledgeDocuments}
+        knowledgeRecords={knowledgeRecords}
+        spotifyConfigs={spotifyConfigs}
+        spotifyPlayback={spotifyPlayback}
+        onSaveSpotifyPlaylist={(parsed) => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const nowTs = Date.now();
+          setSpotifyConfigs((prev) => {
+            const current = resolveSpotifyConfigForUser(prev, scopeId);
+            return {
+              ...prev,
+              [scopeId]: {
+                ...current,
+                playlistUrl: parsed.playlistUrl,
+                playlistUri: parsed.playlistUri,
+                playlistId: parsed.playlistId,
+                playlistName: parsed.playlistName,
+                isDefault: true,
+                isEnabled: true,
+                updatedAt: nowTs,
+              },
+            };
+          });
+        }}
+        onToggleSpotifyDefault={(isDefault) => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          setSpotifyConfigs((prev) => {
+            const current = resolveSpotifyConfigForUser(prev, scopeId);
+            return { ...prev, [scopeId]: { ...current, isDefault, updatedAt: Date.now() } };
+          });
+        }}
+        onConnectSpotify={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const onlineReady = isOnline && !settings.offlineOnlyMode;
+          setSpotifyConfigs((prev) => {
+            const current = resolveSpotifyConfigForUser(prev, scopeId);
+            return {
+              ...prev,
+              [scopeId]: {
+                ...current,
+                connectionStatus: onlineReady ? 'CONNECTED' : 'ERROR',
+                updatedAt: Date.now(),
+              },
+            };
+          });
+          setSpotifyPlayback((prev) => ({
+            ...prev,
+            lastError: onlineReady ? '' : 'Internet unavailable. Connect to authorize Spotify.',
+          }));
+        }}
+        onDisconnectSpotify={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          setSpotifyConfigs((prev) => {
+            const current = resolveSpotifyConfigForUser(prev, scopeId);
+            return {
+              ...prev,
+              [scopeId]: { ...current, connectionStatus: 'DISCONNECTED', updatedAt: Date.now() },
+            };
+          });
+          setSpotifyPlayback({
+            isPlaying: false,
+            isPaused: false,
+            isShuffling: false,
+            activePlaylistId: null,
+            trackTitle: '',
+            trackArtist: '',
+            lastError: '',
+          });
+        }}
+        onRemoveSpotifyPlaylist={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          setSpotifyConfigs((prev) => {
+            const current = resolveSpotifyConfigForUser(prev, scopeId);
+            return {
+              ...prev,
+              [scopeId]: {
+                ...current,
+                playlistUrl: '',
+                playlistUri: '',
+                playlistId: '',
+                playlistName: '',
+                isDefault: false,
+                updatedAt: Date.now(),
+              },
+            };
+          });
+          setSpotifyPlayback({
+            isPlaying: false,
+            isPaused: false,
+            isShuffling: false,
+            activePlaylistId: null,
+            trackTitle: '',
+            trackArtist: '',
+            lastError: '',
+          });
+        }}
+        onPlayFavouritePlaylist={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const cfg = resolveSpotifyConfigForUser(spotifyConfigs, scopeId);
+          if (!cfg.playlistId) {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: 'Please add your favourite Spotify playlist in Settings.',
+            }));
+            return;
+          }
+          if (cfg.connectionStatus !== 'CONNECTED') {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: 'Please connect your Spotify account first.',
+            }));
+            return;
+          }
+          if (!isOnline || settings.offlineOnlyMode) {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: 'Internet unavailable. Connect to stream Spotify.',
+            }));
+            return;
+          }
+          setSpotifyPlayback({
+            isPlaying: true,
+            isPaused: false,
+            isShuffling: false,
+            activePlaylistId: cfg.playlistId,
+            trackTitle: cfg.playlistName || SPOTIFY_DEFAULTS.playlistName,
+            trackArtist: 'Spotify Playlist',
+            lastError: '',
+          });
+          executeBrowserNavigation(cfg.playlistUrl, 'Spotify Playlist', detectBrowserNavEnvironment(true));
+          setPendingWebAction({ label: 'Spotify Playlist', url: cfg.playlistUrl });
+          setLatestResponse('Playing your favourite playlist.');
+        }}
+        onPauseOrResumeSpotify={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const cfg = resolveSpotifyConfigForUser(spotifyConfigs, scopeId);
+          if (cfg.connectionStatus !== 'CONNECTED') {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: 'Please connect your Spotify account first.',
+            }));
+            return;
+          }
+          setSpotifyPlayback((prev) => ({
+            ...prev,
+            isPlaying: true,
+            isPaused: prev.isPlaying ? !prev.isPaused : false,
+            activePlaylistId: prev.activePlaylistId || cfg.playlistId,
+            trackTitle: prev.trackTitle || cfg.playlistName || SPOTIFY_DEFAULTS.playlistName,
+            trackArtist: prev.trackArtist || 'Spotify Playlist',
+            lastError: '',
+          }));
+        }}
+        onNextSpotifyTrack={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const cfg = resolveSpotifyConfigForUser(spotifyConfigs, scopeId);
+          if (cfg.connectionStatus !== 'CONNECTED') {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: 'Please connect your Spotify account first.',
+            }));
+            return;
+          }
+          setSpotifyPlayback((prev) => ({
+            ...prev,
+            isPlaying: true,
+            isPaused: false,
+            activePlaylistId: prev.activePlaylistId || cfg.playlistId,
+            trackTitle: `${cfg.playlistName || 'Favourite Playlist'} · Next Track`,
+            trackArtist: 'Spotify Playlist',
+            lastError: '',
+          }));
+        }}
+        onPreviousSpotifyTrack={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const cfg = resolveSpotifyConfigForUser(spotifyConfigs, scopeId);
+          if (cfg.connectionStatus !== 'CONNECTED') {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: 'Please connect your Spotify account first.',
+            }));
+            return;
+          }
+          setSpotifyPlayback((prev) => ({
+            ...prev,
+            isPlaying: true,
+            isPaused: false,
+            activePlaylistId: prev.activePlaylistId || cfg.playlistId,
+            trackTitle: `${cfg.playlistName || 'Favourite Playlist'} · Previous Track`,
+            trackArtist: 'Spotify Playlist',
+            lastError: '',
+          }));
+        }}
+        onShuffleSpotifyPlaylist={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          const cfg = resolveSpotifyConfigForUser(spotifyConfigs, scopeId);
+          if (!cfg.playlistId || cfg.connectionStatus !== 'CONNECTED') {
+            setSpotifyPlayback((prev) => ({
+              ...prev,
+              lastError: !cfg.playlistId
+                ? 'Please add your favourite Spotify playlist in Settings.'
+                : 'Please connect your Spotify account first.',
+            }));
+            return;
+          }
+          setSpotifyPlayback((prev) => ({
+            ...prev,
+            isPlaying: true,
+            isPaused: false,
+            isShuffling: !prev.isShuffling,
+            activePlaylistId: cfg.playlistId,
+            trackTitle: cfg.playlistName || SPOTIFY_DEFAULTS.playlistName,
+            trackArtist: 'Spotify Playlist',
+            lastError: '',
+          }));
+        }}
         onUpdateSettings={(patch) => {
-          setSettings((prev) => ({ ...prev, ...patch }));
+          if (
+            patch.activeProfileScopeId &&
+            patch.activeProfileScopeId !== (settings.activeProfileScopeId || 'default')
+          ) {
+            setSpotifyPlayback({
+              isPlaying: false,
+              isPaused: false,
+              isShuffling: false,
+              activePlaylistId: null,
+              trackTitle: '',
+              trackArtist: '',
+              lastError: '',
+            });
+          }
+          setSettings((prev) => {
+            const next = { ...prev, ...patch };
+            if (patch.activeProfileScopeId && !spotifyConfigs[patch.activeProfileScopeId]) {
+              setSpotifyConfigs((prevCfg) => ({
+                ...prevCfg,
+                [patch.activeProfileScopeId!]: createInitialSpotifyConfigForUser(patch.activeProfileScopeId!),
+              }));
+            }
+            return next;
+          });
           if (patch.permissions && blockedPermission && patch.permissions[blockedPermission]) {
             setBlockedPermission(null);
           }
@@ -1090,6 +1430,68 @@ export default function App() {
           setPendingMemories((prev) => prev.filter((p) => p.id !== id))
         }
         onDeleteMemory={(id) => setMemories((prev) => prev.filter((m) => m.id !== id))}
+        onApproveKnowledgeBatch={(doc, recs, replacingDocId) => {
+          setKnowledgeDocuments((prev) => {
+            const withoutReplaced = replacingDocId ? prev.filter((d) => d.id !== replacingDocId) : prev;
+            return [doc, ...withoutReplaced.filter((d) => d.id !== doc.id)];
+          });
+          setKnowledgeRecords((prev) => {
+            const cleaned = replacingDocId
+              ? prev.filter((r) => r.documentId !== replacingDocId && r.documentId !== doc.id)
+              : prev.filter((r) => r.documentId !== doc.id);
+            return [...recs, ...cleaned];
+          });
+        }}
+        onToggleKnowledgeDoc={(docId, enabled) => {
+          setKnowledgeDocuments((prev) =>
+            prev.map((d) =>
+              d.id === docId ? { ...d, enabled, status: enabled ? 'indexed' : 'disabled', updatedAt: Date.now() } : d,
+            ),
+          );
+          setKnowledgeRecords((prev) =>
+            prev.map((r) => (r.documentId === docId ? { ...r, enabled, updatedAt: Date.now() } : r)),
+          );
+        }}
+        onReprocessKnowledgeDoc={(docId) => {
+          setKnowledgeRecords((prev) => {
+            const target = prev.filter((r) => r.documentId === docId);
+            const rest = prev.filter((r) => r.documentId !== docId);
+            return [...rebuildKnowledgeIndexForRecords(target), ...rest];
+          });
+          setKnowledgeDocuments((prev) =>
+            prev.map((d) => (d.id === docId ? { ...d, indexStatus: 'indexed', updatedAt: Date.now() } : d)),
+          );
+        }}
+        onDeleteKnowledgeDoc={(docId, deleteRecords) => {
+          setKnowledgeDocuments((prev) => prev.filter((d) => d.id !== docId));
+          if (deleteRecords) {
+            setKnowledgeRecords((prev) => prev.filter((r) => r.documentId !== docId));
+          }
+        }}
+        onDeleteKnowledgeRecord={(recId) => {
+          setKnowledgeRecords((prev) => {
+            const target = prev.find((r) => r.id === recId);
+            const next = prev.filter((r) => r.id !== recId);
+            if (target) {
+              const remainingCount = next.filter((r) => r.documentId === target.documentId).length;
+              setKnowledgeDocuments((docs) =>
+                docs.map((d) => (d.id === target.documentId ? { ...d, recordCount: remainingCount } : d)),
+              );
+            }
+            return next;
+          });
+        }}
+        onRebuildKnowledgeIndex={() => {
+          setKnowledgeRecords((prev) => rebuildKnowledgeIndexForRecords(prev));
+          setKnowledgeDocuments((prev) =>
+            prev.map((d) => ({ ...d, indexStatus: 'indexed', updatedAt: Date.now() })),
+          );
+        }}
+        onClearKnowledgeBase={() => {
+          const scopeId = settings.activeProfileScopeId || 'default';
+          setKnowledgeDocuments((prev) => prev.filter((d) => d.profileScopeId !== scopeId));
+          setKnowledgeRecords((prev) => prev.filter((r) => r.profileScopeId !== scopeId));
+        }}
         onRunRoutine={(routine) => {
           executeRoutineActions(routine);
           setLatestResponse(`Routine "${routine.name}" activated.`);
@@ -1179,6 +1581,18 @@ export default function App() {
                   setUserProfile(FRESH_USER_PROFILE);
                   setMemories([]);
                   setPendingMemories([]);
+                  setKnowledgeDocuments([]);
+                  setKnowledgeRecords([]);
+                  setSpotifyConfigs(createDefaultSpotifyConfigsMap());
+                  setSpotifyPlayback({
+                    isPlaying: false,
+                    isPaused: false,
+                    isShuffling: false,
+                    activePlaylistId: null,
+                    trackTitle: '',
+                    trackArtist: '',
+                    lastError: '',
+                  });
                   setPendingFlow(null);
                   setBlockedPermission(null);
                   setConfirmClearAll(false);

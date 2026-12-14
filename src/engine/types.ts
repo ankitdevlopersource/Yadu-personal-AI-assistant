@@ -137,6 +137,8 @@ export interface YaduSettings {
   offlineOnlyMode?: boolean;
   memoryEnabled: boolean;
   memoryApprovalRequired?: boolean;
+  personalKnowledgeEnabled?: boolean;
+  activeProfileScopeId?: string;
   notificationsEnabled: boolean;
   autoListenOnStartup: boolean;
   privacyNoCloudAudio: boolean;
@@ -288,6 +290,124 @@ export interface OnlineActionRequest {
   url?: string;
 }
 
+export type KnowledgeFileType = 'xlsx' | 'csv' | 'docx' | 'txt' | 'pdf';
+
+export type KnowledgeCategory =
+  | 'basic_profile'
+  | 'education'
+  | 'skills'
+  | 'projects'
+  | 'work_experience'
+  | 'goals_plans'
+  | 'preferences'
+  | 'important_info'
+  | 'general_document';
+
+export interface KnowledgeDocument {
+  id: string;
+  profileScopeId: string;
+  fileName: string;
+  fileType: KnowledgeFileType;
+  fileSizeBytes: number;
+  uploadedAt: number;
+  updatedAt: number;
+  status: 'indexed' | 'error' | 'disabled';
+  indexStatus: 'indexed' | 'stale' | 'pending';
+  enabled: boolean;
+  recordCount: number;
+  worksheetNames: string[];
+  errorMessage?: string;
+}
+
+export interface KnowledgeRecord {
+  id: string;
+  profileScopeId: string;
+  documentId: string;
+  documentName: string;
+  fileType: KnowledgeFileType;
+  worksheetOrSection: string;
+  rowNumber: number;
+  fieldKey: string;
+  factKey: string;
+  normalizedCategory: KnowledgeCategory;
+  entityTitle: string;
+  content: string;
+  structuredFields: Record<string, string>;
+  tags: string[];
+  tokens: string[];
+  dateHint?: string;
+  approved: boolean;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface KnowledgeConflict {
+  id: string;
+  incomingRecordId: string;
+  existingRecordId: string;
+  factKey: string;
+  existingContent: string;
+  existingSource: string;
+  incomingContent: string;
+  incomingSource: string;
+  newerPreference: 'incoming' | 'existing' | 'equal';
+}
+
+export interface ParsedDocumentPreview {
+  document: KnowledgeDocument;
+  records: KnowledgeRecord[];
+  duplicateCount: number;
+  skippedEmptyRows: number;
+  conflicts: KnowledgeConflict[];
+}
+
+export interface KnowledgeRagCitation {
+  sourceLabel: string;
+  documentName: string;
+  worksheetOrSection: string;
+  rowNumber: number;
+  category: KnowledgeCategory;
+  score: number;
+  content: string;
+}
+
+export interface KnowledgeRagResult {
+  matched: boolean;
+  answerText: string;
+  speechText: string;
+  intent: string;
+  citations: KnowledgeRagCitation[];
+  conflictsDetected: string[];
+  usedMemoryFallback: boolean;
+}
+
+export type SpotifyConnectionStatus = 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'ERROR';
+
+export interface SpotifyUserMusicConfig {
+  id: string;
+  userId: string;
+  playlistUrl: string;
+  playlistUri: string;
+  playlistId: string;
+  playlistName: string;
+  isDefault: boolean;
+  isEnabled: boolean;
+  connectionStatus: SpotifyConnectionStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SpotifyPlaybackState {
+  isPlaying: boolean;
+  isPaused: boolean;
+  isShuffling: boolean;
+  activePlaylistId: string | null;
+  trackTitle: string;
+  trackArtist: string;
+  lastError: string;
+}
+
 export interface BrainContext {
   settings: YaduSettings;
   device: DeviceState;
@@ -301,6 +421,10 @@ export interface BrainContext {
   history: ConversationTurn[];
   userProfile?: UserProfile;
   memories?: MemoryItem[];
+  knowledgeDocuments?: KnowledgeDocument[];
+  knowledgeRecords?: KnowledgeRecord[];
+  spotifyConfigs?: Record<string, SpotifyUserMusicConfig>;
+  spotifyPlayback?: SpotifyPlaybackState;
   pendingFlow: PendingConversationFlow | null;
   now?: Date;
 }
@@ -324,6 +448,21 @@ export type BrainSideEffect =
   | { type: 'add_reminder'; title: string; dueLabel: string }
   | { type: 'run_routine'; routineId: string }
   | { type: 'play_music'; mood?: string }
+  | {
+      type: 'spotify_action';
+      action:
+        | 'PLAY_FAVOURITE_PLAYLIST'
+        | 'RESUME_MUSIC'
+        | 'PAUSE_MUSIC'
+        | 'STOP_MUSIC'
+        | 'NEXT_SONG'
+        | 'PREVIOUS_SONG'
+        | 'SHUFFLE_PLAYLIST';
+      playlistId: string;
+      playlistUri: string;
+      playlistUrl: string;
+      playlistName: string;
+    }
   | { type: 'request_confirmation'; confirmation: PendingConfirmation }
   | { type: 'online_action'; request: OnlineActionRequest };
 

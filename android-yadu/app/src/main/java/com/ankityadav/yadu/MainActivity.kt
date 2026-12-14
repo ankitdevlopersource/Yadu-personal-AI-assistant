@@ -42,9 +42,49 @@ class MainActivity : ComponentActivity() {
         viewModel.onSystemContactPicked(contactUri)
     }
 
+    private val openExcelLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            viewModel.handlePickedKnowledgeUri(uri, replaceMode = false)
+        }
+    }
+
+    private val openDocxLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            viewModel.handlePickedKnowledgeUri(uri, replaceMode = false)
+        }
+    }
+
+    private val replaceDocLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            viewModel.handlePickedKnowledgeUri(uri, replaceMode = true)
+        }
+    }
+
+    private val createExcelTemplateLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        viewModel.writeSampleExcelToUri(uri)
+    }
+
+    private val createPdfGuideLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf")
+    ) { uri ->
+        viewModel.writePdfGuideToUri(uri)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        viewModel.handleSpotifyAuthRedirect(intent?.data)
 
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -64,6 +104,50 @@ class MainActivity : ComponentActivity() {
                             is YaduUiEvent.LaunchSystemSpeechDialog -> {
                                 runCatching { speechDialogFallbackLauncher.launch(event.intent) }
                                     .onFailure { viewModel.onSystemSpeechDialogResult(null) }
+                            }
+                            YaduUiEvent.LaunchExcelPicker -> {
+                                runCatching {
+                                    openExcelLauncher.launch(
+                                        arrayOf(
+                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            "text/csv",
+                                            "text/comma-separated-values",
+                                            "*/*"
+                                        )
+                                    )
+                                }
+                            }
+                            YaduUiEvent.LaunchDocumentPicker -> {
+                                runCatching {
+                                    openDocxLauncher.launch(
+                                        arrayOf(
+                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                            "text/plain",
+                                            "application/pdf",
+                                            "*/*"
+                                        )
+                                    )
+                                }
+                            }
+                            is YaduUiEvent.LaunchReplaceDocPicker -> {
+                                runCatching {
+                                    replaceDocLauncher.launch(
+                                        arrayOf(
+                                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                            "text/csv",
+                                            "text/plain",
+                                            "application/pdf",
+                                            "*/*"
+                                        )
+                                    )
+                                }
+                            }
+                            is YaduUiEvent.CreateTemplateExcel -> {
+                                runCatching { createExcelTemplateLauncher.launch(event.suggestedName) }
+                            }
+                            is YaduUiEvent.CreatePdfGuide -> {
+                                runCatching { createPdfGuideLauncher.launch(event.suggestedName) }
                             }
                         }
                     }
@@ -107,9 +191,42 @@ class MainActivity : ComponentActivity() {
                 onSelectModel = { id -> viewModel.selectModel(id) },
                 onDeleteModel = { id -> viewModel.deleteModel(id) },
                 onToggleOfflineOnly = { en -> viewModel.toggleOfflineOnly(en) },
-                onTriggerRoutine = { cmd -> viewModel.submitCommand(cmd) }
+                onTriggerRoutine = { cmd -> viewModel.submitCommand(cmd) },
+                onTogglePersonalKnowledge = { en -> viewModel.togglePersonalKnowledge(en) },
+                onChangeProfileScope = { scope -> viewModel.changeProfileScope(scope) },
+                onUploadExcel = { viewModel.requestUploadExcel() },
+                onUploadDocx = { viewModel.requestUploadDocument() },
+                onDownloadSampleExcel = { viewModel.requestDownloadSampleExcel() },
+                onDownloadPdfInstructions = { viewModel.requestDownloadPdfInstructions() },
+                onApproveStagedPreview = { ids -> viewModel.approveStagedPreview(ids) },
+                onCancelStagedPreview = { viewModel.cancelStagedPreview() },
+                onToggleKnowledgeDoc = { id, en -> viewModel.toggleKnowledgeDocumentEnabled(id, en) },
+                onReprocessKnowledgeDoc = { id -> viewModel.reprocessKnowledgeDocument(id) },
+                onReplaceKnowledgeDoc = { id -> viewModel.requestReplaceKnowledgeDocument(id) },
+                onDeleteKnowledgeDoc = { id -> viewModel.deleteKnowledgeDocument(id) },
+                onDeleteKnowledgeRecord = { recId, docId -> viewModel.deleteKnowledgeRecord(recId, docId) },
+                onRebuildKnowledgeIndex = { viewModel.rebuildKnowledgeIndex() },
+                onClearKnowledgeBase = { viewModel.clearKnowledgeBase() },
+                onSaveSpotifyPlaylist = { url, def -> viewModel.saveSpotifyPlaylist(url, def) },
+                onSaveSpotifyClientId = { cid -> viewModel.saveSpotifyClientId(cid) },
+                onConnectSpotify = { viewModel.connectSpotify() },
+                onTestSpotifyPlaylist = { viewModel.testSpotifyPlaylist() },
+                onPlaySpotifyPlaylist = { viewModel.playSpotifyFavouritePlaylist() },
+                onPauseSpotifyPlayback = { viewModel.pauseSpotifyPlayback() },
+                onNextSpotifyTrack = { viewModel.nextSpotifyTrack() },
+                onPreviousSpotifyTrack = { viewModel.previousSpotifyTrack() },
+                onDisconnectSpotify = { viewModel.disconnectSpotify() },
+                onRemoveSpotifyPlaylist = { viewModel.removeSpotifyPlaylist() },
+                onToggleDefaultSpotifyPlaylist = { def -> viewModel.toggleDefaultSpotifyPlaylist(def) },
+                onInstallSpotifyApp = { viewModel.installSpotifyApp() }
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        viewModel.handleSpotifyAuthRedirect(intent.data)
     }
 
     override fun onResume() {
