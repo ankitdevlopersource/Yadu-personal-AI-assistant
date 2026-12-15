@@ -373,7 +373,12 @@ class ScreenAgentLoop(
                     }
                 }
 
-                lastExecResult = executeSingleStep(step, snapshot, isHindi)
+                lastExecResult = executeSingleStep(
+                    step = step,
+                    snapshot = snapshot,
+                    isHindi = isHindi,
+                    targetPackage = plan.targetPackage
+                )
                 if (!lastExecResult.succeeded) {
                     continue
                 }
@@ -475,7 +480,8 @@ class ScreenAgentLoop(
     private suspend fun executeSingleStep(
         step: AutomationStep,
         snapshot: ScreenSnapshot,
-        isHindi: Boolean
+        isHindi: Boolean,
+        targetPackage: String
     ): ActionExecutionResult {
         return when (step.action) {
             AutomationActionType.OPEN_APP -> {
@@ -487,7 +493,7 @@ class ScreenAgentLoop(
                 )
             }
             AutomationActionType.OPEN_URL -> {
-                val ok = performer.openUrl(step.inputText, step.targetPackage)
+                val ok = performer.openUrl(step.inputText, targetPackage)
                 ActionExecutionResult(
                     succeeded = ok,
                     methodUsed = "INTENT_VIEW_URL",
