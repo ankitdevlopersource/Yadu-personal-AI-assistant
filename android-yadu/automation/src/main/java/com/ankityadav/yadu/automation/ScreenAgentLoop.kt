@@ -431,8 +431,9 @@ class ScreenAgentLoop(
         // COMPLETED
         activePlan = null
         disambiguationCandidates = emptyList()
+        val reading = lastScreenReading
         val finalMsg = when {
-            !lastScreenReading.isNullOrBlank() -> lastScreenReading
+            !reading.isNullOrBlank() -> reading
             isHindi -> "Task poora ho gaya: ${plan.summary}"
             else -> "Completed: ${plan.summary}"
         }
@@ -572,12 +573,12 @@ class ScreenAgentLoop(
                     AutomationActionType.SWIPE_LEFT -> "left"
                     else -> "right"
                 }
-                val ((sx, sy), (ex, ey)) = if (step.x >= 0f && step.endX >= 0f) {
+                val (startCoord, endCoord) = if (step.x >= 0f && step.endX >= 0f) {
                     (step.x to step.y) to (step.endX to step.endY)
                 } else {
                     ScreenNodeResolver.computeDefaultSwipeCoordinates(dir, snapshot.screenWidthPx, snapshot.screenHeightPx)
                 }
-                performer.swipe(sx, sy, ex, ey)
+                performer.swipe(startCoord.first, startCoord.second, endCoord.first, endCoord.second)
             }
             AutomationActionType.GO_BACK -> performer.goBack()
             AutomationActionType.GO_HOME -> performer.goHome()

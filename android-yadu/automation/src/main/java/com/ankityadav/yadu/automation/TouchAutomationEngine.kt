@@ -169,12 +169,12 @@ class TouchAutomationEngine(
         if (semantic.succeeded) return semantic
 
         val (w, h) = service.getDisplayDimensions()
-        val ((sx, sy), (ex, ey)) = ScreenNodeResolver.computeDefaultSwipeCoordinates(
+        val (startCoord, endCoord) = ScreenNodeResolver.computeDefaultSwipeCoordinates(
             direction = if (forward) "up" else "down",
             widthPx = w,
             heightPx = h
         )
-        return service.dispatchSwipe(sx, sy, ex, ey)
+        return service.dispatchSwipe(startCoord.first, startCoord.second, endCoord.first, endCoord.second)
     }
 
     override suspend fun tapCoordinate(x: Float, y: Float): ActionExecutionResult {
