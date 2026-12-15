@@ -484,9 +484,21 @@ object VoiceOperatorParser {
             return null
         }
 
-        // Pattern A: "WhatsApp kholo aur Rahul ko Hello message bhejo"
+        // Pattern A (ki/that form): "WhatsApp par Rahul ko message bhejo ki Hello"
+        val hinglishKiPattern = Regex(
+            "(?i)(?:whatsapp|whats\\s*app|watsapp)(?:\\s+(?:app|open|kholo|khol|launch|start|kar|karo|karke|jaakar|jake|par|pe|mein|aur|and|then|please))*\\s+([a-zA-Z][a-zA-Z\\s]{0,28}?)\\s+ko\\s+(?:message\\s+)?(?:bhejo|send\\s*karo|bhej\\s*do)\\s+(?:ki|that|:)\\s*(.+)$"
+        )
+        hinglishKiPattern.find(raw)?.let { m ->
+            val contact = m.groupValues[1].trim()
+            val message = m.groupValues[2].trim().trim('"', '\'')
+            if (contact.isNotBlank() && message.isNotBlank()) {
+                return contact to message
+            }
+        }
+
+        // Pattern B: "WhatsApp kholo aur Rahul ko Hello message bhejo"
         val hinglishPattern = Regex(
-            "(?i)whatsapp.*?(?:aur|and|par|pe|mein)?\\s+([a-zA-Z][a-zA-Z\\s]{1,28}?)\\s+ko\\s+(.+?)\\s+(?:message\\s+)?(?:bhejo|send\\s*karo|likh\\s*kar\\s*bhejo|bhej\\s*do)$"
+            "(?i)(?:whatsapp|whats\\s*app|watsapp)(?:\\s+(?:app|open|kholo|khol|launch|start|kar|karo|karke|jaakar|jake|par|pe|mein|aur|and|then|please))*\\s+([a-zA-Z][a-zA-Z\\s]{0,28}?)\\s+ko\\s+(.+?)\\s+(?:message\\s+)?(?:bhejo|send\\s*karo|likh\\s*kar\\s*bhejo|bhej\\s*do)$"
         )
         hinglishPattern.find(raw)?.let { m ->
             val contact = m.groupValues[1].trim()
@@ -497,21 +509,9 @@ object VoiceOperatorParser {
             }
         }
 
-        // Pattern B: "WhatsApp par Rahul ko message bhejo ki Hello"
-        val hinglishKiPattern = Regex(
-            "(?i)whatsapp.*?(?:par|pe|aur|and)?\\s+([a-zA-Z][a-zA-Z\\s]{1,28}?)\\s+ko\\s+(?:message\\s+)?(?:bhejo|send\\s*karo)\\s+(?:ki|that|:)\\s*(.+)$"
-        )
-        hinglishKiPattern.find(raw)?.let { m ->
-            val contact = m.groupValues[1].trim()
-            val message = m.groupValues[2].trim().trim('"', '\'')
-            if (contact.isNotBlank() && message.isNotBlank()) {
-                return contact to message
-            }
-        }
-
         // Pattern C: "Open WhatsApp and send Hello to Rahul" / "Send Hello to Rahul on WhatsApp"
         val englishPattern = Regex(
-            "(?i)(?:open\\s+whatsapp\\s+(?:and\\s+)?)?send\\s+(?:a\\s+message\\s+)?['\"]?(.+?)['\"]?\\s+to\\s+([a-zA-Z][a-zA-Z\\s]{1,28}?)(?:\\s+on\\s+whatsapp)?$"
+            "(?i)(?:open\\s+(?:whatsapp|whats\\s*app)\\s+(?:and\\s+)?)?send\\s+(?:a\\s+message\\s+)?['\"]?(.+?)['\"]?\\s+to\\s+([a-zA-Z][a-zA-Z\\s]{0,28}?)(?:\\s+on\\s+(?:whatsapp|whats\\s*app))?$"
         )
         englishPattern.find(raw)?.let { m ->
             val message = m.groupValues[1].trim()

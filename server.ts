@@ -196,15 +196,19 @@ async function start() {
     });
   } else {
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false },
+      server: { middlewareMode: true, hmr: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`YADU server listening on http://localhost:${PORT}`);
+  const port = Number(process.env.PORT) || PORT;
+  app.listen(port, '0.0.0.0', () => {
+    console.log(`YADU server listening on http://localhost:${port}`);
   });
 }
 
-start();
+start().catch((err) => {
+  console.error('Failed to start YADU server:', err);
+  process.exit(1);
+});

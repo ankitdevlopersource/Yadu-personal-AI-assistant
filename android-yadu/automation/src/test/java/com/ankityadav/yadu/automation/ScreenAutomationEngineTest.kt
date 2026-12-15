@@ -283,6 +283,7 @@ class ScreenAutomationEngineTest {
         val env = FakeScreenEnvironment()
         val plan = VoiceOperatorParser.parseCommandToPlan("Yadu, WhatsApp kholo aur Rahul ko Hello message bhejo")!!
         assertEquals("WHATSAPP_SEND_MESSAGE", plan.normalizedIntent)
+        assertEquals("Rahul", plan.steps.first { it.disambiguateMultipleMatches }.targetText)
 
         // Step 0 OPEN_APP verify; Step 1 TAP Search observe+verify; Step 2 TYPE Rahul observe+verify;
         // Step 3 TAP Rahul -> returns TWO matches ("Rahul Sharma", "Rahul Verma") -> triggers DISAMBIGUATING!
@@ -482,5 +483,25 @@ class ScreenAutomationEngineTest {
             listOf(ScreenElement("p1", text = "secret123", viewId = "password_input", isPassword = true))
         )
         assertEquals("[REDACTED]", redacted.first().text)
+    }
+
+    @Test
+    fun whatsappVoiceParsingExtractsCleanContactNames() {
+        val cases = listOf(
+            "Yadu, WhatsApp kholo aur Rahul ko Hello message bhejo" to ("Rahul" to "Hello"),
+            "WhatsApp open karo aur Priya Verma ko Good Morning send karo" to ("Priya Verma" to "Good Morning"),
+            "WhatsApp par Rahul ko message bhejo ki Hello" to ("Rahul" to "Hello"),
+            "WhatsApp khol kar Ankit ko Hi bhej do" to ("Ankit" to "Hi"),
+            "Open WhatsApp and send Hi to Priya" to ("Priya" to "Hi")
+        )
+        cases.forEach { (cmd, expected) ->
+            val plan = VoiceOperatorParser.parseCommandToPlan(cmd)
+            assertNotNull("Expected plan for: $cmd", plan)
+            assertEquals("WHATSAPP_SEND_MESSAGE", plan!!.normalizedIntent)
+            val contactStep = plan.steps.first { it.disambiguateMultipleMatches }
+            val msgStep = plan.steps.first { it.targetViewId == "entry" }
+            assertEquals("Clean contact for '$cmd'", expected.first, contactStep.targetText)
+            assertEquals("Clean message for '$cmd'", expected.second, msgStep.inputText)
+        }
     }
 }
