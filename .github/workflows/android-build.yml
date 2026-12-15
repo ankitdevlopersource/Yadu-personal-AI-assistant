@@ -112,7 +112,7 @@ jobs:
       - name: Compile Kotlin & Unit Test Sources
         working-directory: android-yadu
         run: |
-          ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --no-daemon --stacktrace
+          ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --no-daemon --console=plain --stacktrace
 
       - name: Run Memory Module Unit Tests (--info)
         working-directory: android-yadu
