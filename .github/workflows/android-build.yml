@@ -17,16 +17,22 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional semantic release tag to validate (e.g. v2.0.1)'
+        description: 'Optional semantic release tag (e.g. v2.0.1)'
         required: false
         default: ''
 
 permissions:
   contents: read
 
+concurrency:
+  group: yadu-android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android:
+    name: Build, Test & Validate YADU
     runs-on: ubuntu-latest
+
     env:
       YADU_SPOTIFY_CLIENT_ID: ${{ secrets.YADU_SPOTIFY_CLIENT_ID }}
 
@@ -34,22 +40,26 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate release tag format (if tag or input provided)
+      - name: Validate release tag
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           TAG_TO_CHECK=""
+
           if [ "${{ github.ref_type }}" = "tag" ]; then
             TAG_TO_CHECK="${{ github.ref_name }}"
-          elif [ -n "${{ inputs.release_tag }}" ]; then
-            TAG_TO_CHECK="${{ inputs.release_tag }}"
+          elif [ -n "$INPUT_RELEASE_TAG" ]; then
+            TAG_TO_CHECK="$INPUT_RELEASE_TAG"
           fi
+
           if [ -n "$TAG_TO_CHECK" ]; then
             if ! printf '%s' "$TAG_TO_CHECK" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-              echo "::error::Invalid release tag '$TAG_TO_CHECK'. Expected semantic version format such as v2.0.1"
+              echo "::error::Invalid release tag: $TAG_TO_CHECK"
               exit 1
             fi
-            echo "Validated release tag: $TAG_TO_CHECK"
+            echo "Validated tag: $TAG_TO_CHECK"
           else
-            echo "No release tag provided; running standard branch build."
+            echo "Standard branch build."
           fi
 
       - name: Set up JDK 17
@@ -58,47 +68,52 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Validate Gradle Wrapper JAR
+      - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v4
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0
+          packages: |
+            platform-tools
+            platforms;android-35
+            build-tools;34.0.0
+            build-tools;35.0.0
 
-      - name: Accept Android SDK Licenses & Verify SDK Components
+      - name: Accept SDK Licenses and Verify Components
         run: |
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
+
           test -d "${ANDROID_HOME}/platforms/android-35"
           test -d "${ANDROID_HOME}/build-tools/35.0.0"
           test -x "${ANDROID_HOME}/platform-tools/adb"
-          echo "Verified Android SDK 35 platform, build-tools 35.0.0, and platform-tools."
+
+          echo "Android SDK verification successful."
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode Release Keystore (if configured)
+      - name: Decode Release Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.YADU_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             mkdir -p android-yadu/app
+
             if ! printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android-yadu/app/release.keystore; then
-              echo "::error::Failed to decode YADU_KEYSTORE_BASE64. Ensure the secret contains valid Base64 data."
+              echo "::error::Invalid keystore Base64."
               rm -f android-yadu/app/release.keystore
               exit 1
             fi
-            if [ ! -s android-yadu/app/release.keystore ]; then
-              echo "::error::Decoded release.keystore file is empty."
-              rm -f android-yadu/app/release.keystore
-              exit 1
-            fi
-            echo "Release keystore configured successfully."
+
+            test -s android-yadu/app/release.keystore
+            echo "Release keystore decoded successfully."
           else
-            echo "No release keystore configured; release artifacts will be built unsigned."
+            echo "No release keystore configured."
           fi
 
       - name: Verify Gradle Wrapper & Clean Build
@@ -106,7 +121,7 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --version
-          ./gradlew clean --no-daemon
+          ./gradlew clean --no-daemon --stacktrace
           ./gradlew tasks --quiet --no-daemon
 
       - name: Compile Kotlin & Unit Test Sources
@@ -114,23 +129,25 @@ jobs:
         run: |
           ./gradlew compileDebugKotlin compileDebugUnitTestKotlin --no-daemon --console=plain --stacktrace
 
-      - name: Run Memory Module Unit Tests (--info)
+      - name: Run Memory Module Unit Tests
         working-directory: android-yadu
         run: |
           ./gradlew :memory:testDebugUnitTest --no-daemon --info --stacktrace
 
-      - name: Print Memory XML Test Failures (if failed)
+      - name: Print Memory XML Test Failures
         if: failure()
         working-directory: android-yadu
         run: |
-          if [ -d "memory/build/test-results/testDebugUnitTest" ]; then
-            for f in memory/build/test-results/testDebugUnitTest/*.xml; do
+          REPORT_DIR="memory/build/test-results/testDebugUnitTest"
+
+          if [ -d "$REPORT_DIR" ]; then
+            for f in "$REPORT_DIR"/*.xml; do
               [ -f "$f" ] || continue
-              echo "=== $f ==="
+              echo "========== $f =========="
               cat "$f"
             done
           else
-            echo "No XML test results found in memory/build/test-results/testDebugUnitTest"
+            echo "No Memory test XML reports found."
           fi
 
       - name: Run Full Project Unit Tests
@@ -147,13 +164,17 @@ jobs:
         working-directory: android-yadu
         run: |
           ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
           DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+
           test -s "$DEBUG_APK"
           ls -lh "$DEBUG_APK"
+
           APKANALYZER="${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer"
+
           if [ -x "$APKANALYZER" ]; then
             APP_ID=$("$APKANALYZER" manifest application-id "$DEBUG_APK")
-            echo "Debug APK applicationId: $APP_ID"
+            echo "Debug applicationId: $APP_ID"
             test "$APP_ID" = "com.ankityadav.yadu.debug"
           fi
 
@@ -169,50 +190,57 @@ jobs:
           else
             export YADU_KEYSTORE_PATH=""
           fi
+
           ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
-          RELEASE_APK=$(ls app/build/outputs/apk/release/app-release*.apk 2>/dev/null | head -n 1)
-          RELEASE_AAB=$(ls app/build/outputs/bundle/release/*.aab 2>/dev/null | head -n 1)
+
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          RELEASE_AAB=$(find app/build/outputs/bundle/release -maxdepth 1 -name '*.aab' -print -quit)
+
           test -n "$RELEASE_APK" && test -s "$RELEASE_APK"
           test -n "$RELEASE_AAB" && test -s "$RELEASE_AAB"
+
           ls -lh "$RELEASE_APK" "$RELEASE_AAB"
+
           APKANALYZER="${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer"
+
           if [ -x "$APKANALYZER" ]; then
             APP_ID=$("$APKANALYZER" manifest application-id "$RELEASE_APK")
-            echo "Release APK applicationId: $APP_ID"
+            echo "Release applicationId: $APP_ID"
             test "$APP_ID" = "com.ankityadav.yadu"
           fi
+
           python3 -c '
           import sys, zipfile
           aab = sys.argv[1]
           with zipfile.ZipFile(aab, "r") as zf:
               bad = zf.testzip()
               assert bad is None, f"Corrupt AAB entry: {bad}"
-              assert "base/manifest/AndroidManifest.xml" in zf.namelist(), "Missing base/manifest/AndroidManifest.xml in AAB"
-          print(f"Verified valid AAB archive: {aab}")
+              assert "base/manifest/AndroidManifest.xml" in zf.namelist()
+          print("AAB archive verification successful:", aab)
           ' "$RELEASE_AAB"
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: YADU-AI-Debug-APK
           path: android-yadu/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
-      - name: Upload Release APK Artifact
+      - name: Upload Release APK
         uses: actions/upload-artifact@v4
         with:
           name: YADU-AI-Release-APK
           path: android-yadu/app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
-      - name: Upload Release AAB Artifact
+      - name: Upload Release AAB
         uses: actions/upload-artifact@v4
         with:
           name: YADU-AI-Release-AAB
           path: android-yadu/app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
 
-      - name: Upload Memory Module Test Reports & XML Results
+      - name: Upload Memory Module Test Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
