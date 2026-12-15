@@ -1,3 +1,4 @@
+
 name: YADU Android APK & AAB Build
 
 on:
@@ -43,11 +44,13 @@ jobs:
       - name: Validate release tag
         env:
           INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           TAG_TO_CHECK=""
 
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            TAG_TO_CHECK="${{ github.ref_name }}"
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG_TO_CHECK="$REF_NAME"
           elif [ -n "$INPUT_RELEASE_TAG" ]; then
             TAG_TO_CHECK="$INPUT_RELEASE_TAG"
           fi
@@ -71,26 +74,32 @@ jobs:
       - name: Validate Gradle Wrapper
         uses: gradle/actions/wrapper-validation@v4
 
+      # FIX 1: Upgrade setup-android v3 to v4.
+      # FIX 2: Package names MUST be space-separated on one line.
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
         with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;34.0.0
-            build-tools;35.0.0
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+          packages: 'platform-tools platforms;android-35 build-tools;34.0.0 build-tools;35.0.0'
 
-      - name: Accept SDK Licenses and Verify Components
+      # FIX 3: Use SDK tools from PATH.
+      # Do not assume cmdline-tools/latest exists.
+      - name: Verify Android SDK
         run: |
-          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
-          if [ -x "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          fi
+          command -v sdkmanager
+          command -v adb
+          command -v apkanalyzer
 
-          test -d "${ANDROID_HOME}/platforms/android-35"
-          test -d "${ANDROID_HOME}/build-tools/35.0.0"
-          test -x "${ANDROID_HOME}/platform-tools/adb"
+          sdkmanager --version
+          adb version
+
+          test -d "$ANDROID_HOME/platforms/android-35"
+          test -d "$ANDROID_HOME/build-tools/35.0.0"
+          test -x "$ANDROID_HOME/platform-tools/adb"
 
           echo "Android SDK verification successful."
 
@@ -170,10 +179,8 @@ jobs:
           test -s "$DEBUG_APK"
           ls -lh "$DEBUG_APK"
 
-          APKANALYZER="${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer"
-
-          if [ -x "$APKANALYZER" ]; then
-            APP_ID=$("$APKANALYZER" manifest application-id "$DEBUG_APK")
+          if command -v apkanalyzer >/dev/null 2>&1; then
+            APP_ID=$(apkanalyzer manifest application-id "$DEBUG_APK")
             echo "Debug applicationId: $APP_ID"
             test "$APP_ID" = "com.ankityadav.yadu.debug"
           fi
@@ -201,10 +208,8 @@ jobs:
 
           ls -lh "$RELEASE_APK" "$RELEASE_AAB"
 
-          APKANALYZER="${ANDROID_HOME}/cmdline-tools/latest/bin/apkanalyzer"
-
-          if [ -x "$APKANALYZER" ]; then
-            APP_ID=$("$APKANALYZER" manifest application-id "$RELEASE_APK")
+          if command -v apkanalyzer >/dev/null 2>&1; then
+            APP_ID=$(apkanalyzer manifest application-id "$RELEASE_APK")
             echo "Release applicationId: $APP_ID"
             test "$APP_ID" = "com.ankityadav.yadu"
           fi
