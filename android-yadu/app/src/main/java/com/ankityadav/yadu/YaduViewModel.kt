@@ -13,6 +13,9 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ankityadav.yadu.automation.ScreenAutomationCoordinator
+import com.ankityadav.yadu.automation.ScreenCaptureConsentStore
+import com.ankityadav.yadu.automation.YaduAccessibilityService
 import com.ankityadav.yadu.automation.YaduAlarmScheduler
 import com.ankityadav.yadu.calling.CallingManager
 import com.ankityadav.yadu.core.AssistantMode
@@ -29,6 +32,7 @@ import com.ankityadav.yadu.memory.ParsedKnowledgePreview
 import com.ankityadav.yadu.memory.PersonalAlarmEntity
 import com.ankityadav.yadu.memory.PersonalKnowledgeEngine
 import com.ankityadav.yadu.memory.PersonalMemoryEngine
+import com.ankityadav.yadu.memory.RoomAutomationTaskStore
 import com.ankityadav.yadu.memory.TemplateAndGuideGenerator
 import com.ankityadav.yadu.memory.TrustedContactEntity
 import com.ankityadav.yadu.memory.UserProfileEntity
@@ -37,6 +41,7 @@ import com.ankityadav.yadu.online.OnlineAssistantBridge
 import com.ankityadav.yadu.online.SpotifyController
 import com.ankityadav.yadu.speech.YaduTextToSpeech
 import com.ankityadav.yadu.speech.YaduVoiceRecognizer
+import com.ankityadav.yadu.ui.AutomationTaskUi
 import com.ankityadav.yadu.ui.KnowledgeConflictUi
 import com.ankityadav.yadu.ui.KnowledgeDocumentUi
 import com.ankityadav.yadu.ui.KnowledgePreviewUi
@@ -77,6 +82,8 @@ sealed interface YaduUiEvent {
     data class LaunchReplaceDocPicker(val docId: String) : YaduUiEvent
     data class CreateTemplateExcel(val suggestedName: String) : YaduUiEvent
     data class CreatePdfGuide(val suggestedName: String) : YaduUiEvent
+    data object OpenAccessibilitySettings : YaduUiEvent
+    data object RequestScreenCaptureConsent : YaduUiEvent
 }
 
 class YaduViewModel(application: Application) : AndroidViewModel(application) {
@@ -95,6 +102,11 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
     )
     private val modelManager = LocalModelManager(appContext)
     private val callingManager = CallingManager(appContext)
+    private val automationTaskStore = RoomAutomationTaskStore(appContext)
+    private val screenAutomationCoordinator = ScreenAutomationCoordinator(
+        context = appContext,
+        taskStore = automationTaskStore
+    )
     private val intelligence = LocalIntelligenceEngine(
         context = appContext,
         callingManager = callingManager,
@@ -103,7 +115,8 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
         knowledgeEngine = knowledgeEngine,
         developerKnowledge = developerKnowledgeEngine,
         spotifyBridge = spotifyController,
-        modelManager = modelManager
+        modelManager = modelManager,
+        screenOperator = screenAutomationCoordinator
     )
 
     private var pendingFollowUpListening = false
@@ -400,6 +413,67 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 startVoiceListeningInternal()
             }
         }
+
+        viewModelScope.launch {
+            screenAutomationCoordinator.statusFlow.collect { snap ->
+                _uiState.update { state ->
+                    state.copy(
+                        screenAutomation = state.screenAutomation.copy(
+                            agentState = snap.state.name,
+                            currentStepLabel = snap.currentStepLabel,
+                            lastResultMessage = snap.lastResultMessage,
+                            completedSteps = snap.completedSteps,
+                            totalSteps = snap.totalSteps
+                        )
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            YaduAccessibilityService.serviceConnectedFlow.collect { connected ->
+                _uiState.update { state ->
+                    state.copy(
+                        screenAutomation = state.screenAutomation.copy(
+                            accessibilityEnabled = YaduAccessibilityService.isEnabled(appContext),
+                            accessibilityConnected = connected
+                        )
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            ScreenCaptureConsentStore.consentGrantedFlow.collect { granted ->
+                _uiState.update { state ->
+                    state.copy(
+                        screenAutomation = state.screenAutomation.copy(screenCaptureGranted = granted)
+                    )
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            automationTaskStore.observeRecentTasks(5).collect { tasks ->
+                _uiState.update { state ->
+                    state.copy(
+                        screenAutomation = state.screenAutomation.copy(
+                            recentTasks = tasks.map {
+                                AutomationTaskUi(
+                                    id = it.id,
+                                    rawCommand = it.rawCommand,
+                                    normalizedIntent = it.normalizedIntent,
+                                    status = it.status,
+                                    planSummary = it.planSummary,
+                                    completedSteps = it.completedSteps,
+                                    stepCount = it.stepCount
+                                )
+                            }
+                        )
+                    )
+                }
+            }
+        }
     }
 
     private fun refreshLocalModels() {
@@ -445,6 +519,9 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
             PackageManager.PERMISSION_GRANTED
         val online = onlineBridge.isNetworkAvailable()
         val speechReady = voiceRecognizer.isAvailable()
+        val a11yEnabled = YaduAccessibilityService.isEnabled(appContext)
+        val a11yConnected = YaduAccessibilityService.instance != null
+        val screenCapGranted = ScreenCaptureConsentStore.hasConsent()
 
         _uiState.update { state ->
             val idleMode = if (state.mode == AssistantMode.SLEEPING || state.mode == AssistantMode.OFFLINE) {
@@ -458,7 +535,12 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 contactsPermissionGranted = contacts,
                 callPermissionGranted = call,
                 exactAlarmAllowed = YaduAlarmScheduler.canScheduleExactAlarms(appContext),
-                speechAvailable = speechReady
+                speechAvailable = speechReady,
+                screenAutomation = state.screenAutomation.copy(
+                    accessibilityEnabled = a11yEnabled,
+                    accessibilityConnected = a11yConnected,
+                    screenCaptureGranted = screenCapGranted
+                )
             )
         }
     }
@@ -586,6 +668,7 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
                 recognizedText = cleaned,
                 partialText = "",
                 hasError = false,
+                requiresConfirmation = false,
                 blockedPermission = null,
                 statusDetail = "Processing..."
             )
@@ -1221,6 +1304,55 @@ class YaduViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installSpotifyApp() {
         spotifyController.openInstallSpotifyPage()
+    }
+
+    // Yadu Screen Intelligence & Automation Controls
+    fun toggleScreenAutomation(enabled: Boolean) {
+        settingsRepo.setScreenAutomationEnabled(enabled)
+        if (!enabled) {
+            stopScreenAutomation()
+        }
+    }
+
+    fun toggleVoiceOperator(enabled: Boolean) = settingsRepo.setVoiceOperatorControlEnabled(enabled)
+
+    fun toggleConfirmSensitiveActions(enabled: Boolean) = settingsRepo.setConfirmBeforeSensitiveActions(enabled)
+
+    fun toggleLocalOcrFallback(enabled: Boolean) = settingsRepo.setLocalOcrFallbackEnabled(enabled)
+
+    fun requestOpenAccessibilitySettings() {
+        _events.tryEmit(YaduUiEvent.OpenAccessibilitySettings)
+    }
+
+    fun requestScreenCaptureConsent() {
+        _events.tryEmit(YaduUiEvent.RequestScreenCaptureConsent)
+    }
+
+    fun onScreenCaptureConsentResult(resultCode: Int, data: Intent?) {
+        ScreenCaptureConsentStore.setConsent(resultCode, data)
+        if (ScreenCaptureConsentStore.hasConsent()) {
+            screenAutomationCoordinator.captureManager.startCaptureService()
+        }
+        refreshPermissionsAndStatus()
+    }
+
+    fun revokeScreenCaptureConsent() {
+        screenAutomationCoordinator.captureManager.stopAndRevokeCapture()
+        refreshPermissionsAndStatus()
+    }
+
+    fun stopScreenAutomation() {
+        viewModelScope.launch {
+            val out = screenAutomationCoordinator.stopAutomation()
+            pendingFollowUpListening = false
+            _uiState.update {
+                it.copy(
+                    requiresConfirmation = false,
+                    responseText = out.messageDisplay,
+                    statusDetail = "Screen automation stopped"
+                )
+            }
+        }
     }
 
     private fun resolveDisplayName(uri: Uri): String {

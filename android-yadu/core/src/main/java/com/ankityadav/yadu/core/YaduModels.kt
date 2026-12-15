@@ -48,7 +48,8 @@ data class YaduPermissions(
     val contacts: Boolean = true,
     val phoneCall: Boolean = true,
     val whatsapp: Boolean = true,
-    val notifications: Boolean = true
+    val notifications: Boolean = true,
+    val screenAutomation: Boolean = true
 )
 
 data class YaduSettings(
@@ -72,6 +73,10 @@ data class YaduSettings(
     val activeProfileScopeId: String = "default",
     val offlineOnlyMode: Boolean = false,
     val selectedModelId: String = "yadu-rule-core",
+    val screenAutomationEnabled: Boolean = true,
+    val confirmBeforeSensitiveActions: Boolean = true,
+    val voiceOperatorControlEnabled: Boolean = true,
+    val enableLocalOcrFallback: Boolean = true,
     val customWakeupMessage: String = "Good morning! Uth jaao, naya din aur aaj ke goals aapka wait kar rahe hain.",
     val customSleepMessage: String = "Time to rest. Screen band karo aur achi neend lo.",
     val customReminderMessage: String = "Focus block ka time ho gaya hai.",

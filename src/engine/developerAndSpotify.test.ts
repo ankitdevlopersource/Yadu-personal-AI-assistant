@@ -251,3 +251,42 @@ test('Spotify high-priority routing handles disconnected, missing playlist, offl
   );
   assert.equal(ytRes.intent, 'online_youtube');
 });
+
+test('Devanagari speech transcriptions like प्ले माय फेवरेट सॉन्ग route cleanly to Spotify', () => {
+  const devanagariCases: Array<[string, ReturnType<typeof detectSpotifyVoiceAction>]> = [
+    ['प्ले माय फेवरेट सॉन्ग', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['प्ले माई फेवरेट सॉन्ग', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['प्ले माय फेवरेट प्लेलिस्ट', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['मेरा फेवरेट गाना चलाओ', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['मेरा पसंदीदा गाना चलाओ', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['गाना चलाओ', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['म्यूजिक प्ले करो', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['स्पॉटिफाई चलाओ', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['हे यदु प्ले माय फेवरेट सॉन्ग', 'PLAY_FAVOURITE_PLAYLIST'],
+    ['पॉज म्यूजिक', 'PAUSE_MUSIC'],
+    ['गाना बंद करो', 'STOP_MUSIC'],
+    ['रिज्यूम म्यूजिक', 'RESUME_MUSIC'],
+    ['नेक्स्ट सॉन्ग', 'NEXT_SONG'],
+    ['अगला गाना चलाओ', 'NEXT_SONG'],
+    ['पिछला गाना चलाओ', 'PREVIOUS_SONG'],
+    ['शफल प्लेलिस्ट', 'SHUFFLE_PLAYLIST'],
+  ];
+
+  for (const [cmd, expected] of devanagariCases) {
+    assert.equal(detectSpotifyVoiceAction(cmd), expected, `Failed Devanagari detection for "${cmd}"`);
+  }
+
+  assert.equal(detectSpotifyVoiceAction('यूट्यूब पर अरिजीत सिंह का गाना चलाओ'), null);
+
+  const baseConfigs = createDefaultSpotifyConfigsMap();
+  const connectedConfigs = {
+    default: { ...baseConfigs.default, connectionStatus: 'CONNECTED' as const },
+  };
+  const playDevanagari = processYaduCommand(
+    'प्ले माय फेवरेट सॉन्ग',
+    createBaseContext({ spotifyConfigs: connectedConfigs }),
+  );
+  assert.equal(playDevanagari.intent, 'spotify_play_favourite_playlist');
+  assert.equal(playDevanagari.replyText, 'Playing your favourite playlist.');
+});
+

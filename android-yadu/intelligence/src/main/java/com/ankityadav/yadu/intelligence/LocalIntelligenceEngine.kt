@@ -3,6 +3,8 @@ package com.ankityadav.yadu.intelligence
 import android.content.Context
 import android.util.Log
 import com.ankityadav.yadu.automation.RoutineExecutor
+import com.ankityadav.yadu.automation.ScreenAutomationCoordinator
+import com.ankityadav.yadu.automation.VoiceOperatorParser
 import com.ankityadav.yadu.automation.YaduAlarmScheduler
 import com.ankityadav.yadu.calling.CallingManager
 import com.ankityadav.yadu.calling.ContactMatch
@@ -46,7 +48,8 @@ class LocalIntelligenceEngine(
     private val developerKnowledge: DeveloperKnowledgeEngine = DeveloperKnowledgeEngine(context),
     private val spotifyBridge: SpotifyBridge = SpotifyController(context),
     private val ragEngine: PersonalRagEngine = PersonalRagEngine(context, knowledgeEngine, memoryEngine),
-    private val modelManager: LocalModelManager = LocalModelManager(context)
+    private val modelManager: LocalModelManager = LocalModelManager(context),
+    private val screenOperator: ScreenAutomationCoordinator = ScreenAutomationCoordinator(context, phoneControl)
 ) {
     private var pendingFlow: PendingFlow? = null
     private val localNotesPrefs = context.getSharedPreferences("yadu_local_notes", Context.MODE_PRIVATE)
@@ -88,6 +91,21 @@ class LocalIntelligenceEngine(
                 .containsMatchIn(lower)
         val perms = settings.permissions
         val effectiveOnline = isOnline && !settings.offlineOnlyMode
+
+        // 0. Immediate emergency stop & active screen-operator disambiguation/confirmation turns
+        if (screenOperator.hasPendingInteraction() ||
+            (VoiceOperatorParser.isStopCommand(effectiveRaw) &&
+                (screenOperator.isRunning() || lower.contains("automation")))
+        ) {
+            val opRes = runBlocking {
+                screenOperator.handleVoiceCommand(
+                    rawCommand = effectiveRaw,
+                    settings = settings,
+                    knownGithubRepoUrl = resolveKnownGithubRepoUrl(settings.activeProfileScopeId)
+                )
+            }
+            if (opRes != null) return opRes
+        }
 
         // Record & extract personal memories locally (no cloud upload)
         if (settings.memoryEnabled && pendingFlow == null) {
@@ -248,6 +266,44 @@ class LocalIntelligenceEngine(
                 }
             }
             return BrainResult("memory_recall", summary, summary)
+        }
+
+        // 3.5 Yadu Screen Intelligence & Multi-Step Operator Engine (Accessibility + Local OCR)
+        if (settings.screenAutomationEnabled && settings.voiceOperatorControlEnabled) {
+            val previewPlan = VoiceOperatorParser.parseCommandToPlan(
+                effectiveRaw,
+                resolveKnownGithubRepoUrl(settings.activeProfileScopeId)
+            )
+            if (previewPlan != null && previewPlan.normalizedIntent != "OPEN_APP_VERIFIED") {
+                val requiresOnline = previewPlan.normalizedIntent in setOf(
+                    "YOUTUBE_SEARCH",
+                    "CHROME_OPEN_GITHUB_REPO",
+                    "CHROME_OPEN_URL",
+                    "CHROME_SEARCH",
+                    "INSTAGRAM_NOTIFICATIONS"
+                )
+                if (requiresOnline && settings.offlineOnlyMode) {
+                    return BrainResult(
+                        "offline_only",
+                        "Offline-Only Mode is active in Privacy Settings.",
+                        "Offline-Only Mode is active.",
+                        actionSuccess = false
+                    )
+                }
+                if (requiresOnline && !perms.onlineAccess) {
+                    return permissionDeniedResult("onlineAccess", "Online Search permission is disabled in Settings.")
+                }
+                val opResult = runBlocking {
+                    screenOperator.handleVoiceCommand(
+                        rawCommand = effectiveRaw,
+                        settings = settings,
+                        knownGithubRepoUrl = resolveKnownGithubRepoUrl(settings.activeProfileScopeId)
+                    )
+                }
+                if (opResult != null) {
+                    return opResult
+                }
+            }
         }
 
         // 4. Compound YouTube / Specific Song Play & Search Commands
@@ -492,13 +548,29 @@ class LocalIntelligenceEngine(
                 return permissionDeniedResult("contacts", "Contacts permission is disabled in Settings.")
             }
             val trustedList = loadEnabledTrustedContacts()
-            val cleaned = lower
-                .replace(Regex("\\b(whats\\s*app|whatsapp|watsapp|message|bhejo|send|ko|to|karo|please)\\b"), " ")
+            val multiStepParsed = VoiceOperatorParser.parseCommandToPlan(effectiveRaw)
+                ?.takeIf { it.normalizedIntent == "WHATSAPP_SEND_MESSAGE" }
+            val parsedContact = multiStepParsed?.steps?.firstOrNull { it.disambiguateMultipleMatches }?.targetText
+            val parsedMessage = multiStepParsed?.steps?.firstOrNull { it.action.name == "TYPE_TEXT" && it.targetViewId == "entry" }?.inputText
+
+            val queryName = parsedContact ?: lower
+                .replace(Regex("\\b(whats\\s*app|whatsapp|watsapp|message|bhejo|send|ko|to|karo|please|kholo|aur)\\b"), " ")
                 .replace(Regex("\\s+"), " ")
                 .trim()
-            val matches = callingManager.searchContacts(cleaned, trustedList)
+            val matches = callingManager.searchContacts(queryName, trustedList)
             if (matches.isEmpty()) {
                 return BrainResult("wa_no_contact", "Contact not found in Trusted Contacts or address book.", "Contact not found.", actionSuccess = false)
+            }
+            if (!parsedMessage.isNullOrBlank()) {
+                pendingFlow = PendingFlow.WhatsAppConfirmSend(matches.first(), parsedMessage)
+                val msg = "${matches.first().displayName} ko ye message bhejna hai: $parsedMessage. Kya main ise WhatsApp par bhej doon?"
+                return BrainResult(
+                    intent = "whatsapp_confirm",
+                    displayText = msg,
+                    speechText = msg,
+                    requiresConfirmation = true,
+                    requiresFollowUpListening = perms.autoFollowUp
+                )
             }
             pendingFlow = PendingFlow.WhatsAppAskMessage(matches.first())
             val msg = "${matches.first().displayName} ko kya message bhejna hai?"
@@ -706,6 +778,16 @@ class LocalIntelligenceEngine(
             }
         }
 
+        if (settings.screenAutomationEnabled && settings.voiceOperatorControlEnabled) {
+            val openPlan = VoiceOperatorParser.parseCommandToPlan(effectiveRaw)
+            if (openPlan != null && openPlan.normalizedIntent == "OPEN_APP_VERIFIED") {
+                val opResult = runBlocking {
+                    screenOperator.handleVoiceCommand(effectiveRaw, settings)
+                }
+                if (opResult != null) return opResult
+            }
+        }
+
         val fallback = if (isHindi) {
             "'${effectiveRaw}' samajh nahi aaya. Try karein: 'Solve 2x + 5 = 15', 'Open YouTube', 'Torch on', ya 'My profile'."
         } else {
@@ -713,6 +795,25 @@ class LocalIntelligenceEngine(
         }
         Log.w(TAG, "Unmatched command='$effectiveRaw'")
         return BrainResult("unrecognized", fallback, fallback, actionSuccess = false)
+    }
+
+    private fun resolveKnownGithubRepoUrl(scopeId: String): String {
+        return runBlocking {
+            runCatching {
+                val prof = dao.getProfileOnce()
+                val profUrl = Regex("https?://github\\.com/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?")
+                    .find("${prof?.projectsCsv.orEmpty()} ${prof?.skillsCsv.orEmpty()}")?.value
+                if (!profUrl.isNullOrBlank()) return@runCatching profUrl
+
+                if (ragEngine.hasDocumentsForScope(scopeId)) {
+                    val rag = ragEngine.answerQuestion("my github repository link", YaduSettings(activeProfileScopeId = scopeId), false)
+                    val docUrl = Regex("https?://github\\.com/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?")
+                        .find(rag.answerText)?.value
+                    if (!docUrl.isNullOrBlank()) return@runCatching docUrl
+                }
+                ""
+            }.getOrDefault("")
+        }
     }
 
     private fun loadEnabledTrustedContacts(): List<ContactMatch> = runBlocking {
@@ -767,13 +868,13 @@ class LocalIntelligenceEngine(
         val base = customWake.trim().lowercase()
             .removePrefix("hey ").removePrefix("hello ").removePrefix("ok ").trim()
             .ifEmpty { "yadu" }
-        val wake = Regex.escape(base)
+        val wake = if (base == "yadu") "(?:${Regex.escape(base)}|यदु|यादु)" else Regex.escape(base)
         val trimmed = raw.trim()
-        val onlyWakeRegex = Regex("^(?:hey|ok|hi|hello)?\\s*$wake[.,!?]*$", RegexOption.IGNORE_CASE)
+        val onlyWakeRegex = Regex("^(?:hey|ok|hi|hello|हे|ओके|हाय|हेलो)?\\s*$wake[.,!?।]*$", RegexOption.IGNORE_CASE)
         if (onlyWakeRegex.matches(trimmed)) {
             return WakeStripResult(wakeOnly = true, command = "")
         }
-        val prefixRegex = Regex("^(?:hey|ok|hi|hello)?\\s*$wake[,:\\-!\\s]+", RegexOption.IGNORE_CASE)
+        val prefixRegex = Regex("^(?:hey|ok|hi|hello|हे|ओके|हाय|हेलो)?\\s*$wake[,:\\-!\\s।]+", RegexOption.IGNORE_CASE)
         val stripped = trimmed.replaceFirst(prefixRegex, "").trim()
         return WakeStripResult(wakeOnly = false, command = stripped.ifEmpty { trimmed })
     }

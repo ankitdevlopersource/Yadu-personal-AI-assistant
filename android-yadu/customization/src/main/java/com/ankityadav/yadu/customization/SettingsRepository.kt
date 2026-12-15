@@ -117,6 +117,26 @@ class SettingsRepository(context: Context) {
         _settingsFlow.value = _settingsFlow.value.copy(selectedModelId = modelId)
     }
 
+    fun setScreenAutomationEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("screen_automation_enabled", enabled).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(screenAutomationEnabled = enabled)
+    }
+
+    fun setConfirmBeforeSensitiveActions(enabled: Boolean) {
+        prefs.edit().putBoolean("confirm_before_sensitive", enabled).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(confirmBeforeSensitiveActions = enabled)
+    }
+
+    fun setVoiceOperatorControlEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("voice_operator_control", enabled).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(voiceOperatorControlEnabled = enabled)
+    }
+
+    fun setLocalOcrFallbackEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("local_ocr_fallback", enabled).apply()
+        _settingsFlow.value = _settingsFlow.value.copy(enableLocalOcrFallback = enabled)
+    }
+
     fun updatePermissions(permissions: YaduPermissions) {
         prefs.edit()
             .putBoolean("perm_mic", permissions.microphone)
@@ -127,6 +147,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("perm_phone_call", permissions.phoneCall)
             .putBoolean("perm_whatsapp", permissions.whatsapp)
             .putBoolean("perm_notifications", permissions.notifications)
+            .putBoolean("perm_screen_automation", permissions.screenAutomation)
             .apply()
         _settingsFlow.value = _settingsFlow.value.copy(permissions = permissions)
     }
@@ -143,7 +164,8 @@ class SettingsRepository(context: Context) {
             contacts = prefs.getBoolean("perm_contacts", true),
             phoneCall = prefs.getBoolean("perm_phone_call", true),
             whatsapp = prefs.getBoolean("perm_whatsapp", true),
-            notifications = prefs.getBoolean("perm_notifications", true)
+            notifications = prefs.getBoolean("perm_notifications", true),
+            screenAutomation = prefs.getBoolean("perm_screen_automation", true)
         )
         return YaduSettings(
             assistantName = prefs.getString("assistant_name", "Yadu") ?: "Yadu",
@@ -165,6 +187,10 @@ class SettingsRepository(context: Context) {
             activeProfileScopeId = prefs.getString("active_profile_scope_id", "default") ?: "default",
             offlineOnlyMode = prefs.getBoolean("offline_only_mode", false),
             selectedModelId = prefs.getString("selected_model_id", "yadu-rule-core") ?: "yadu-rule-core",
+            screenAutomationEnabled = prefs.getBoolean("screen_automation_enabled", true),
+            confirmBeforeSensitiveActions = prefs.getBoolean("confirm_before_sensitive", true),
+            voiceOperatorControlEnabled = prefs.getBoolean("voice_operator_control", true),
+            enableLocalOcrFallback = prefs.getBoolean("local_ocr_fallback", true),
             customWakeupMessage = prefs.getString("custom_wakeup_msg", "Good morning! Uth jaao, naya din aur aaj ke goals aapka wait kar rahe hain.") ?: "",
             customSleepMessage = prefs.getString("custom_sleep_msg", "Time to rest. Screen band karo aur achi neend lo.") ?: "",
             customReminderMessage = prefs.getString("custom_reminder_msg", "Focus block ka time ho gaya hai.") ?: "",

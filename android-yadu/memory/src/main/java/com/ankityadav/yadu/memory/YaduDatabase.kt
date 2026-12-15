@@ -199,6 +199,34 @@ data class SpotifySettingsEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "automation_tasks")
+data class AutomationTaskEntity(
+    @PrimaryKey val id: String,
+    val rawCommand: String,
+    val normalizedIntent: String,
+    val targetApp: String,
+    val status: String,
+    val planSummary: String,
+    val stepCount: Int,
+    val completedSteps: Int,
+    val errorDetail: String = "",
+    val logsSummary: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "automation_shortcuts")
+data class AutomationShortcutEntity(
+    @PrimaryKey val id: String,
+    val triggerPhrase: String,
+    val normalizedIntent: String,
+    val targetPackage: String,
+    val preferredLabel: String,
+    val usageCount: Int = 1,
+    val lastSucceededAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 @Dao
 interface YaduMemoryDao {
     @Query("SELECT * FROM conversations ORDER BY timestamp DESC LIMIT 200")
@@ -383,6 +411,28 @@ interface YaduMemoryDao {
 
     @Query("DELETE FROM spotify_settings WHERE userId = :userId")
     suspend fun deleteSpotifySettings(userId: String)
+
+    // Screen Automation Task History & Learned Shortcuts
+    @Query("SELECT * FROM automation_tasks ORDER BY updatedAt DESC LIMIT :limit")
+    fun observeAutomationTasks(limit: Int = 20): Flow<List<AutomationTaskEntity>>
+
+    @Query("SELECT * FROM automation_tasks ORDER BY updatedAt DESC LIMIT :limit")
+    suspend fun getRecentAutomationTasksOnce(limit: Int = 10): List<AutomationTaskEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutomationTask(task: AutomationTaskEntity)
+
+    @Query("DELETE FROM automation_tasks")
+    suspend fun clearAutomationTasks()
+
+    @Query("SELECT * FROM automation_shortcuts ORDER BY usageCount DESC, updatedAt DESC")
+    suspend fun getAutomationShortcutsOnce(): List<AutomationShortcutEntity>
+
+    @Query("SELECT * FROM automation_shortcuts WHERE id = :id LIMIT 1")
+    suspend fun getAutomationShortcutById(id: String): AutomationShortcutEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAutomationShortcut(shortcut: AutomationShortcutEntity)
 }
 
 @Database(
@@ -400,9 +450,11 @@ interface YaduMemoryDao {
         KnowledgeDocumentEntity::class,
         KnowledgeRecordEntity::class,
         DeveloperKnowledgeEntity::class,
-        SpotifySettingsEntity::class
+        SpotifySettingsEntity::class,
+        AutomationTaskEntity::class,
+        AutomationShortcutEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class YaduDatabase : RoomDatabase() {
@@ -411,6 +463,43 @@ abstract class YaduDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: YaduDatabase? = null
+
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS automation_tasks (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        rawCommand TEXT NOT NULL,
+                        normalizedIntent TEXT NOT NULL,
+                        targetApp TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        planSummary TEXT NOT NULL,
+                        stepCount INTEGER NOT NULL,
+                        completedSteps INTEGER NOT NULL,
+                        errorDetail TEXT NOT NULL,
+                        logsSummary TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS automation_shortcuts (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        triggerPhrase TEXT NOT NULL,
+                        normalizedIntent TEXT NOT NULL,
+                        targetPackage TEXT NOT NULL,
+                        preferredLabel TEXT NOT NULL,
+                        usageCount INTEGER NOT NULL,
+                        lastSucceededAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -606,7 +695,7 @@ abstract class YaduDatabase : RoomDatabase() {
                     YaduDatabase::class.java,
                     "yadu_local_memory.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .build()
                     .also { INSTANCE = it }

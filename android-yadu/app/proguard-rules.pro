@@ -14,6 +14,9 @@
 }
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-keep class com.google.mlkit.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-dontwarn com.google.mlkit.**
 -dontwarn androidx.room.**
 -dontwarn org.vosk.**
 -dontwarn com.sun.jna.**

@@ -69,6 +69,28 @@ class SpotifyIntegrationTest {
 
         assertNull("YouTube command must not be hijacked by Spotify",
             SpotifyIntentParser.detectVoiceAction("Open YouTube and play Arjit Singh song"))
+        assertNull("Devanagari YouTube command must not be hijacked by Spotify",
+            SpotifyIntentParser.detectVoiceAction("यूट्यूब पर अरिजीत सिंह का गाना चलाओ"))
         assertNotNull(SpotifyIntentParser.detectVoiceAction("Play music"))
+
+        val devanagariPlay = listOf(
+            "प्ले माय फेवरेट सॉन्ग",
+            "प्ले माई फेवरेट सॉन्ग",
+            "मेरा फेवरेट गाना चलाओ",
+            "मेरा पसंदीदा गाना चलाओ",
+            "गाना चलाओ",
+            "म्यूजिक प्ले करो",
+            "स्पॉटिफाई चलाओ"
+        )
+        devanagariPlay.forEach { cmd ->
+            assertEquals("Expected PLAY_FAVOURITE_PLAYLIST for Devanagari: $cmd",
+                SpotifyVoiceAction.PLAY_FAVOURITE_PLAYLIST,
+                SpotifyIntentParser.detectVoiceAction(cmd))
+        }
+        assertEquals(SpotifyVoiceAction.PAUSE_MUSIC, SpotifyIntentParser.detectVoiceAction("पॉज म्यूजिक"))
+        assertEquals(SpotifyVoiceAction.STOP_MUSIC, SpotifyIntentParser.detectVoiceAction("गाना बंद करो"))
+        assertEquals(SpotifyVoiceAction.NEXT_SONG, SpotifyIntentParser.detectVoiceAction("अगला गाना चलाओ"))
+        assertEquals(SpotifyVoiceAction.PREVIOUS_SONG, SpotifyIntentParser.detectVoiceAction("पिछला गाना चलाओ"))
+        assertEquals(SpotifyVoiceAction.SHUFFLE_PLAYLIST, SpotifyIntentParser.detectVoiceAction("शफल प्लेलिस्ट"))
     }
 }

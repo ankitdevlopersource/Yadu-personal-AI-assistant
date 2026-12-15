@@ -186,6 +186,28 @@ data class SpotifyMusicUiState(
     val statusMessage: String = ""
 )
 
+data class AutomationTaskUi(
+    val id: String,
+    val rawCommand: String,
+    val normalizedIntent: String,
+    val status: String,
+    val planSummary: String,
+    val completedSteps: Int,
+    val stepCount: Int
+)
+
+data class ScreenAutomationUiState(
+    val accessibilityEnabled: Boolean = false,
+    val accessibilityConnected: Boolean = false,
+    val screenCaptureGranted: Boolean = false,
+    val agentState: String = "IDLE",
+    val currentStepLabel: String = "",
+    val lastResultMessage: String = "",
+    val completedSteps: Int = 0,
+    val totalSteps: Int = 0,
+    val recentTasks: List<AutomationTaskUi> = emptyList()
+)
+
 data class YaduUiState(
     val mode: AssistantMode = AssistantMode.SLEEPING,
     val isOnline: Boolean = true,
@@ -217,7 +239,8 @@ data class YaduUiState(
     val stagedKnowledgePreview: KnowledgePreviewUi? = null,
     val knowledgeStatusMessage: String = "",
     val knowledgeErrorMessage: String = "",
-    val spotifyMusic: SpotifyMusicUiState = SpotifyMusicUiState()
+    val spotifyMusic: SpotifyMusicUiState = SpotifyMusicUiState(),
+    val screenAutomation: ScreenAutomationUiState = ScreenAutomationUiState()
 )
 
 @Composable
@@ -281,7 +304,15 @@ fun YaduMainScreen(
     onDisconnectSpotify: () -> Unit = {},
     onRemoveSpotifyPlaylist: () -> Unit = {},
     onToggleDefaultSpotifyPlaylist: (Boolean) -> Unit = {},
-    onInstallSpotifyApp: () -> Unit = {}
+    onInstallSpotifyApp: () -> Unit = {},
+    onToggleScreenAutomation: (Boolean) -> Unit = {},
+    onToggleVoiceOperator: (Boolean) -> Unit = {},
+    onToggleConfirmSensitiveActions: (Boolean) -> Unit = {},
+    onToggleLocalOcrFallback: (Boolean) -> Unit = {},
+    onOpenAccessibilitySettings: () -> Unit = {},
+    onRequestScreenCaptureConsent: () -> Unit = {},
+    onRevokeScreenCaptureConsent: () -> Unit = {},
+    onStopAutomation: () -> Unit = {}
 ) {
     val settings = uiState.settings
     val mode = uiState.mode
@@ -377,7 +408,15 @@ fun YaduMainScreen(
                 onDisconnectSpotify = onDisconnectSpotify,
                 onRemoveSpotifyPlaylist = onRemoveSpotifyPlaylist,
                 onToggleDefaultSpotifyPlaylist = onToggleDefaultSpotifyPlaylist,
-                onInstallSpotifyApp = onInstallSpotifyApp
+                onInstallSpotifyApp = onInstallSpotifyApp,
+                onToggleScreenAutomation = onToggleScreenAutomation,
+                onToggleVoiceOperator = onToggleVoiceOperator,
+                onToggleConfirmSensitiveActions = onToggleConfirmSensitiveActions,
+                onToggleLocalOcrFallback = onToggleLocalOcrFallback,
+                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
+                onRequestScreenCaptureConsent = onRequestScreenCaptureConsent,
+                onRevokeScreenCaptureConsent = onRevokeScreenCaptureConsent,
+                onStopAutomation = onStopAutomation
             )
             return@MaterialTheme
         }
@@ -559,6 +598,19 @@ fun YaduMainScreen(
                             ) {
                                 Text("Cancel", color = Color(0xFFCBD5E1))
                             }
+                        }
+                    }
+
+                    val isAgentBusy = uiState.screenAutomation.agentState in setOf(
+                        "OBSERVING", "EXECUTING", "VERIFYING", "AWAITING_CONFIRMATION", "DISAMBIGUATING"
+                    )
+                    if (isAgentBusy) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onStopAutomation,
+                            shape = RoundedCornerShape(999.dp)
+                        ) {
+                            Text("Stop Automation", color = Color(0xFFFB7185), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -817,7 +869,15 @@ private fun YaduSettingsScreen(
     onDisconnectSpotify: () -> Unit,
     onRemoveSpotifyPlaylist: () -> Unit,
     onToggleDefaultSpotifyPlaylist: (Boolean) -> Unit,
-    onInstallSpotifyApp: () -> Unit
+    onInstallSpotifyApp: () -> Unit,
+    onToggleScreenAutomation: (Boolean) -> Unit,
+    onToggleVoiceOperator: (Boolean) -> Unit,
+    onToggleConfirmSensitiveActions: (Boolean) -> Unit,
+    onToggleLocalOcrFallback: (Boolean) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onRequestScreenCaptureConsent: () -> Unit,
+    onRevokeScreenCaptureConsent: () -> Unit,
+    onStopAutomation: () -> Unit
 ) {
     val settings = uiState.settings
     val perms = settings.permissions
@@ -831,6 +891,7 @@ private fun YaduSettingsScreen(
     var expandRoutines by remember { mutableStateOf(false) }
     var expandPrivacy by remember { mutableStateOf(false) }
     var expandSpotify by remember { mutableStateOf(false) }
+    var expandScreenAutomation by remember { mutableStateOf(false) }
     var spotifyUrlDraft by remember(uiState.spotifyMusic.playlistUrl) { mutableStateOf(uiState.spotifyMusic.playlistUrl) }
     var spotifyClientIdDraft by remember(uiState.spotifyMusic.clientId) { mutableStateOf(uiState.spotifyMusic.clientId) }
     var showKnowledgeRecords by remember { mutableStateOf(false) }
@@ -920,7 +981,8 @@ private fun YaduSettingsScreen(
                             contacts = true,
                             phoneCall = true,
                             whatsapp = true,
-                            notifications = true
+                            notifications = true,
+                            screenAutomation = true
                         )
                     )
                 },
@@ -938,7 +1000,8 @@ private fun YaduSettingsScreen(
                             contacts = false,
                             phoneCall = false,
                             whatsapp = false,
-                            notifications = true
+                            notifications = true,
+                            screenAutomation = false
                         )
                     )
                 },
@@ -1860,6 +1923,130 @@ private fun YaduSettingsScreen(
                 }
                 OutlinedButton(onClick = onRemoveSpotifyPlaylist, modifier = Modifier.weight(1f)) {
                     Text("Remove Playlist", color = Color(0xFFFB7185), fontSize = 11.sp)
+                }
+            }
+        }
+
+        // 10. Yadu Screen Intelligence & Automation
+        val autoState = uiState.screenAutomation
+        ExpandableSettingsCard(
+            title = "Yadu Screen Intelligence & Automation",
+            subtitle = "Accessibility: ${if (autoState.accessibilityEnabled) "ON" else "OFF"} · Capture: ${if (autoState.screenCaptureGranted) "GRANTED" else "OFF"} · Status: ${autoState.agentState}",
+            expanded = expandScreenAutomation,
+            accent = accent,
+            onToggleExpand = { expandScreenAutomation = !expandScreenAutomation }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Color(0xFF060812))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    "Accessibility Permission: ${if (autoState.accessibilityConnected) "ACTIVE & CONNECTED" else if (autoState.accessibilityEnabled) "ENABLED" else "NOT GRANTED"}",
+                    color = if (autoState.accessibilityEnabled) Color(0xFF34D399) else Color(0xFFFBBF24),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "Screen Capture (MediaProjection): ${if (autoState.screenCaptureGranted) "GRANTED (On-Device OCR Ready)" else "NOT GRANTED"}",
+                    color = if (autoState.screenCaptureGranted) Color(0xFF34D399) else Color(0xFF94A3B8),
+                    fontSize = 11.sp
+                )
+                Text(
+                    "Automation Status: ${autoState.agentState}${if (autoState.totalSteps > 0) " (${autoState.completedSteps}/${autoState.totalSteps} steps)" else ""}",
+                    color = accent,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                if (autoState.currentStepLabel.isNotBlank()) {
+                    Text("Step: ${autoState.currentStepLabel}", color = Color.White, fontSize = 11.sp)
+                }
+                if (autoState.lastResultMessage.isNotBlank()) {
+                    Text(autoState.lastResultMessage, color = Color(0xFFCBD5E1), fontSize = 10.sp)
+                }
+            }
+
+            PermissionToggleRow(
+                title = "Enable Screen Automation",
+                subtitle = "Allow Yadu to observe non-sensitive UI & execute approved touch steps",
+                checked = settings.screenAutomationEnabled && perms.screenAutomation,
+                onCheckedChange = { enabled ->
+                    onToggleScreenAutomation(enabled)
+                    onUpdatePermissions(perms.copy(screenAutomation = enabled))
+                }
+            )
+            PermissionToggleRow(
+                title = "Voice Command Control",
+                subtitle = "Trigger screen tasks & touch gestures via Hindi/Hinglish/English voice",
+                checked = settings.voiceOperatorControlEnabled,
+                onCheckedChange = onToggleVoiceOperator
+            )
+            PermissionToggleRow(
+                title = "Confirm Before Sending & Sensitive Actions",
+                subtitle = "Always require explicit approval before tapping Send or irreversible actions",
+                checked = settings.confirmBeforeSensitiveActions,
+                onCheckedChange = onToggleConfirmSensitiveActions
+            )
+            PermissionToggleRow(
+                title = "Local On-Device OCR Fallback (ML Kit)",
+                subtitle = "Use offline ML Kit text recognition when UI nodes lack readable labels",
+                checked = settings.enableLocalOcrFallback,
+                onCheckedChange = onToggleLocalOcrFallback
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onOpenAccessibilitySettings,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color(0xFF03040A)),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        if (autoState.accessibilityEnabled) "Accessibility Settings" else "Enable Accessibility",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (autoState.screenCaptureGranted) {
+                    OutlinedButton(onClick = onRevokeScreenCaptureConsent, modifier = Modifier.weight(1f)) {
+                        Text("Revoke Screen Capture", color = Color(0xFFFBBF24), fontSize = 11.sp)
+                    }
+                } else {
+                    OutlinedButton(onClick = onRequestScreenCaptureConsent, modifier = Modifier.weight(1f)) {
+                        Text("Grant Screen Capture", color = Color.White, fontSize = 11.sp)
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onStopAutomation,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Stop Automation Immediately", color = Color(0xFFFB7185), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+
+            Text(
+                "Offline-first privacy: Passwords, OTPs, banking/payment apps, and FLAG_SECURE screens are strictly skipped and never captured or transmitted.",
+                color = Color(0xFF34D399),
+                fontSize = 10.sp
+            )
+
+            if (autoState.recentTasks.isNotEmpty()) {
+                Text("Recent Operator Tasks (${autoState.recentTasks.size})", color = Color(0xFF94A3B8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                autoState.recentTasks.take(5).forEach { task ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF060812))
+                            .padding(8.dp)
+                    ) {
+                        Text("${task.normalizedIntent} · ${task.status} (${task.completedSteps}/${task.stepCount})", color = accent, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                        Text(task.rawCommand, color = Color.White, fontSize = 11.sp)
+                    }
                 }
             }
         }

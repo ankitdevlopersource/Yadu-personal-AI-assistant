@@ -1,9 +1,12 @@
 package com.ankityadav.yadu
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -81,6 +84,12 @@ class MainActivity : ComponentActivity() {
         viewModel.writePdfGuideToUri(uri)
     }
 
+    private val screenCaptureConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        viewModel.onScreenCaptureConsentResult(result.resultCode, result.data)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -148,6 +157,20 @@ class MainActivity : ComponentActivity() {
                             }
                             is YaduUiEvent.CreatePdfGuide -> {
                                 runCatching { createPdfGuideLauncher.launch(event.suggestedName) }
+                            }
+                            YaduUiEvent.OpenAccessibilitySettings -> {
+                                runCatching {
+                                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                }
+                            }
+                            YaduUiEvent.RequestScreenCaptureConsent -> {
+                                runCatching {
+                                    val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
+                                    val captureIntent = mpm?.createScreenCaptureIntent()
+                                    if (captureIntent != null) {
+                                        screenCaptureConsentLauncher.launch(captureIntent)
+                                    }
+                                }
                             }
                         }
                     }
@@ -218,7 +241,15 @@ class MainActivity : ComponentActivity() {
                 onDisconnectSpotify = { viewModel.disconnectSpotify() },
                 onRemoveSpotifyPlaylist = { viewModel.removeSpotifyPlaylist() },
                 onToggleDefaultSpotifyPlaylist = { def -> viewModel.toggleDefaultSpotifyPlaylist(def) },
-                onInstallSpotifyApp = { viewModel.installSpotifyApp() }
+                onInstallSpotifyApp = { viewModel.installSpotifyApp() },
+                onToggleScreenAutomation = { en -> viewModel.toggleScreenAutomation(en) },
+                onToggleVoiceOperator = { en -> viewModel.toggleVoiceOperator(en) },
+                onToggleConfirmSensitiveActions = { en -> viewModel.toggleConfirmSensitiveActions(en) },
+                onToggleLocalOcrFallback = { en -> viewModel.toggleLocalOcrFallback(en) },
+                onOpenAccessibilitySettings = { viewModel.requestOpenAccessibilitySettings() },
+                onRequestScreenCaptureConsent = { viewModel.requestScreenCaptureConsent() },
+                onRevokeScreenCaptureConsent = { viewModel.revokeScreenCaptureConsent() },
+                onStopAutomation = { viewModel.stopScreenAutomation() }
             )
         }
     }

@@ -134,7 +134,11 @@ export function stripWakeWord(
       .toLowerCase()
       .replace(/^(?:hey|ok|hi|hello)\s+/i, '') || 'yadu';
   const escaped = baseWake.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const pattern = new RegExp(`^(?:hey\\s+|ok\\s+|hi\\s+|hello\\s+)?${escaped}[,!?.:\\s]*`, 'i');
+  const wakeAlias = baseWake === 'yadu' ? `(?:${escaped}|यदु|यादु)` : escaped;
+  const pattern = new RegExp(
+    `^(?:(?:hey|ok|hi|hello|हे|ओके|हाय|हेलो)\\s+)?${wakeAlias}[,!?.:\\s।]*`,
+    'i',
+  );
   const match = trimmed.match(pattern);
   if (!match) {
     return { matchedWakeWord: false, remainder: trimmed };

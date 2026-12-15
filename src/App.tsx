@@ -163,6 +163,7 @@ export default function App() {
   const [actionBadge, setActionBadge] = useState('');
   const [pendingWebAction, setPendingWebAction] = useState<{ label: string; url: string } | null>(null);
   const [blockedPermission, setBlockedPermission] = useState<keyof PermissionSettings | null>(null);
+  const [spotifySetupPrompt, setSpotifySetupPrompt] = useState<'disconnected' | 'missing_playlist' | null>(null);
   const [isMicActive, setIsMicActive] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0.2);
   const [deleteNoteTarget, setDeleteNoteTarget] = useState<NoteItem | null>(null);
@@ -603,6 +604,7 @@ export default function App() {
       setActionBadge('');
       setPendingWebAction(null);
       setBlockedPermission(null);
+      setSpotifySetupPrompt(null);
 
       const { matchedWakeWord } = stripWakeWord(cleaned, settings.wakeWord);
       if (matchedWakeWord && settings.activationSound) {
@@ -646,6 +648,11 @@ export default function App() {
       if (result.missingPermission) {
         setBlockedPermission(result.missingPermission);
       }
+      if (result.intent === 'spotify_disconnected') {
+        setSpotifySetupPrompt('disconnected');
+      } else if (result.intent === 'spotify_missing_playlist') {
+        setSpotifySetupPrompt('missing_playlist');
+      }
 
       void handleSideEffects(result.sideEffects, result.language, userInitiated).then((overrides) => {
         const finalReply = overrides.overrideReply ?? result.replyText;
@@ -674,6 +681,7 @@ export default function App() {
         const shouldAutoResume =
           settings.permissions.autoFollowUp &&
           keepConversationListeningRef.current &&
+          !result.intent.startsWith('spotify_') &&
           (result.intent === 'wake_word' || result.nextPendingFlow !== null || !overrides.overrideReply);
 
         speakResponse(
@@ -1031,6 +1039,25 @@ export default function App() {
               >
                 <Shield className="w-4 h-4" />
                 <span>Customize Permissions</span>
+              </button>
+            </div>
+          )}
+
+          {spotifySetupPrompt && (
+            <div className="pt-2 flex items-center justify-center">
+              <button
+                type="button"
+                data-testid="open-spotify-settings-button"
+                onClick={() => openSettingsAt('phone')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-semibold text-slate-950 transition-opacity hover:opacity-90 min-h-[44px]"
+                style={{ backgroundColor: palette.accent }}
+              >
+                <Settings className="w-4 h-4" />
+                <span>
+                  {spotifySetupPrompt === 'missing_playlist'
+                    ? 'Add Spotify Playlist'
+                    : 'Open Spotify Settings'}
+                </span>
               </button>
             </div>
           )}

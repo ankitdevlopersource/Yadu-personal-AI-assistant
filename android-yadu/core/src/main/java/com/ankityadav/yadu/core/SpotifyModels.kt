@@ -87,13 +87,40 @@ enum class SpotifyVoiceAction {
 }
 
 object SpotifyIntentParser {
-    fun detectVoiceAction(rawInput: String): SpotifyVoiceAction? {
-        val lower = rawInput
-            .trim()
-            .lowercase()
+    fun normalizeTranscript(rawInput: String): String {
+        val devanagariMap: List<Pair<Regex, String>> = listOf(
+            Regex("""प्ले\s*लिस्ट|प्लेलिस्ट""") to " playlist ",
+            Regex("""यू\s*ट्यूब|यूट्यूब|वाईटी""") to " youtube ",
+            Regex("""स्पॉटिफाई|स्पॉटीफाई|स्पॉटिफ़ाई|स्पॉटीफ़ाई""") to " spotify ",
+            Regex("""फ़ेवरेट|फ़ेवरिट|फेवरेट|फेवरिट|फेबरेट|पसंदीदा|मनपसंद""") to " favourite ",
+            Regex("""सॉन्ग्स|सॉन्ग|सांग्स|सांग|गाने|गानों|गाना""") to " song ",
+            Regex("""म्यूज़िक|म्यूजिक|संगीत""") to " music ",
+            Regex("""प्ले""") to " play ",
+            Regex("""स्टार्ट""") to " start ",
+            Regex("""चालू\s*करो|चला\s*दो|चलाओ|चलाना|बजा\s*दो|बजाओ|सुनाओ|लगाओ""") to " chalao ",
+            Regex("""माय|माई|मेरा|मेरी|मेरे|अपना|अपनी|अपने""") to " my ",
+            Regex("""पॉज़|पॉज|रोको|रुक\s*जाओ|रुको""") to " pause ",
+            Regex("""स्टॉप|बंद\s*कर\s*दो|बंद\s*करो|बंद""") to " band ",
+            Regex("""रिज्यूम|रीज़्यूम|दोबारा\s*चलाओ|फिर\s*से\s*चलाओ|कंटिन्यू""") to " resume ",
+            Regex("""नेक्स्ट|अगला""") to " next ",
+            Regex("""प्रीवियस|पिछला|लास्ट""") to " previous ",
+            Regex("""शफ़ल|शफल""") to " shuffle ",
+            Regex("""कर\s*दो|करो""") to " karo ",
+            Regex("""यदु|यादु""") to " yadu "
+        )
+
+        var normalized = rawInput.trim().lowercase()
+        for ((pattern, replacement) in devanagariMap) {
+            normalized = pattern.replace(normalized, replacement)
+        }
+        return normalized
             .replace(Regex("\\s+"), " ")
             .replace(Regex("[.?!।,]+$"), "")
             .trim()
+    }
+
+    fun detectVoiceAction(rawInput: String): SpotifyVoiceAction? {
+        val lower = normalizeTranscript(rawInput)
         if (lower.isEmpty()) return null
 
         // Explicit YouTube requests stay routed to YouTube search
@@ -104,7 +131,7 @@ object SpotifyIntentParser {
         // Next song / track
         if (
             Regex("""^(?:play\s+)?(?:the\s+)?next\s+(?:song|track|music|gaana)$""").matches(lower) ||
-            Regex("""\b(?:agla\s+(?:gaana|gana|song)|next\s+(?:song|track))\b""").containsMatchIn(lower)
+            Regex("""\b(?:agla\s+(?:gaana|gana|song)|next\s+(?:song|track|music|gaana))\b""").containsMatchIn(lower)
         ) {
             return SpotifyVoiceAction.NEXT_SONG
         }
@@ -112,14 +139,15 @@ object SpotifyIntentParser {
         // Previous song / track
         if (
             Regex("""^(?:play\s+)?(?:the\s+)?(?:previous|prev|last)\s+(?:song|track|music|gaana)$""").matches(lower) ||
-            Regex("""\b(?:pichhla\s+(?:gaana|gana|song)|pichla\s+(?:gaana|gana)|previous\s+(?:song|track))\b""").containsMatchIn(lower)
+            Regex("""\b(?:pichhla\s+(?:gaana|gana|song)|pichla\s+(?:gaana|gana)|previous\s+(?:song|track|music|gaana))\b""").containsMatchIn(lower)
         ) {
             return SpotifyVoiceAction.PREVIOUS_SONG
         }
 
         // Shuffle playlist
         if (
-            Regex("""\bshuffle\s+(?:my\s+)?(?:favourite\s+|favorite\s+|spotify\s+)?(?:playlist|music|songs?|gaane)\b""").containsMatchIn(lower)
+            Regex("""\bshuffle\s+(?:my\s+)?(?:favourite\s+|favorite\s+|spotify\s+)?(?:playlist|music|songs?|gaane)\b""").containsMatchIn(lower) ||
+            Regex("""\b(?:my\s+)?(?:favourite\s+|favorite\s+|spotify\s+)?(?:playlist|music|songs?|gaane)\s+shuffle\b""").containsMatchIn(lower)
         ) {
             return SpotifyVoiceAction.SHUFFLE_PLAYLIST
         }
@@ -127,15 +155,15 @@ object SpotifyIntentParser {
         // Pause music
         if (
             Regex("""^(?:pause|ruk|roko)\s+(?:the\s+)?(?:music|song|songs|gaana|gana|spotify|playback)$""").matches(lower) ||
-            Regex("""\b(?:music|gaana|gana|spotify)\s+(?:pause|band)\s*(?:karo|kardo|kar\s+do)?$""").matches(lower)
+            Regex("""\b(?:music|song|songs|gaana|gana|spotify)\s+(?:pause|band)\s*(?:karo|kardo|kar\s+do)?$""").matches(lower)
         ) {
             return if (lower.contains("band")) SpotifyVoiceAction.STOP_MUSIC else SpotifyVoiceAction.PAUSE_MUSIC
         }
 
         // Stop music
         if (
-            Regex("""^(?:stop|band\s+karo)\s+(?:the\s+)?(?:music|song|songs|gaana|gana|spotify|playlist)$""").matches(lower) ||
-            Regex("""^(?:gaana|gana|music)\s+band\s+karo$""").matches(lower)
+            Regex("""^(?:stop|band\s*(?:karo)?)\s+(?:the\s+)?(?:music|song|songs|gaana|gana|spotify|playlist)$""").matches(lower) ||
+            Regex("""^(?:music|song|songs|gaana|gana|spotify)\s+band\s*(?:karo)?$""").matches(lower)
         ) {
             return SpotifyVoiceAction.STOP_MUSIC
         }
@@ -143,22 +171,23 @@ object SpotifyIntentParser {
         // Resume music
         if (
             Regex("""^(?:resume|continue|unpause)\s+(?:the\s+)?(?:music|song|songs|gaana|spotify|playlist)$""").matches(lower) ||
-            Regex("""^(?:music|gaana)\s+(?:resume|dobara\s+chalao)$""").matches(lower)
+            Regex("""^(?:music|song|gaana)\s+(?:resume|dobara\s+chalao)(?:\s+karo)?$""").matches(lower)
         ) {
             return SpotifyVoiceAction.RESUME_MUSIC
         }
 
-        // Play favourite playlist / Spotify / music (EN + HI/Hinglish)
+        // Play favourite playlist / Spotify / music (EN + HI/Hinglish + Devanagari phonetic)
         val explicitFavouritePlaylist = Regex(
             """\b(?:play|start|chalao|chalu\s+karo|baja\s+do|bajao|sunao)\b.*\b(?:favourite|favorite|spotify|playlist|gaane|gane|gaana|music|songs?)\b"""
         ).containsMatchIn(lower) || Regex(
-            """\b(?:mere|meri|mera|my)\s+(?:favourite|favorite|spotify)\s+(?:gaane|gane|playlist|songs?)\s*(?:chalao|play\s+karo|baja\s+do|bajao|play)?\b"""
+            """\b(?:favourite|favorite|spotify|playlist|gaane|gane|gaana|music|songs?)\s*(?:play|start|chalao|chalu\s+karo|baja\s+do|bajao|sunao|karo)\b"""
+        ).containsMatchIn(lower) || Regex(
+            """\b(?:mere|meri|mera|my)\s+(?:favourite|favorite|spotify)\s+(?:gaane|gane|gaana|playlist|music|songs?)\s*(?:chalao|play\s+karo|baja\s+do|bajao|play|karo)?\b"""
         ).containsMatchIn(lower) || Regex(
             """^(?:gaane\s+baja\s+do|music\s+play\s+karo|music\s+chalao|play\s+music|yadu\s+music\s+chalao|start\s+my\s+favourite\s+songs|play\s+my\s+favourite\s+playlist|play\s+my\s+spotify\s+playlist|mere\s+favourite\s+gaane\s+chalao|meri\s+spotify\s+playlist\s+play\s+karo|mera\s+favourite\s+playlist\s+chalao)$"""
         ).matches(lower)
 
         if (explicitFavouritePlaylist) {
-            // Avoid intercepting "play <artist name> song on spotify/generic" unless it actually refers to playlist/music/favourite/songs
             val asksSpecificArtist = Regex(
                 """^play\s+(?!my\b|favourite\b|favorite\b|spotify\b|music\b|the\s+music\b|songs?\b|gaane\b)[a-z]+\s+.*\b(song|gaana)\b"""
             ).containsMatchIn(lower)
