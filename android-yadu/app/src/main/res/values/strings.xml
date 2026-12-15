@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="yadu_accessibility_label">Yadu Screen Intelligence &amp; Automation</string>
     <string name="yadu_accessibility_description">Enables Yadu Screen Intelligence &amp; Automation to read visible non-sensitive UI elements and perform user-requested taps, text entry, and gestures strictly on your device. Never captures passwords, OTPs, banking, or protected screens.</string>
 </resources>

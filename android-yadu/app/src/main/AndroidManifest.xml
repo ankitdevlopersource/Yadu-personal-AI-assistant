@@ -161,7 +161,7 @@
             android:name="com.ankityadav.yadu.automation.YaduAccessibilityService"
             android:enabled="true"
             android:exported="true"
-            android:label="Yadu Screen Intelligence &amp; Automation"
+            android:label="@string/yadu_accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
