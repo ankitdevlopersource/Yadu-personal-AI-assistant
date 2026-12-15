@@ -28,20 +28,12 @@ data class AutomationAgentStatusSnapshot(
     val lastResultMessage: String = ""
 )
 
-/**
- * Phase 3 Controlled Agentic Execution Loop:
- * UNDERSTAND -> PLAN -> OBSERVE -> ACT -> VERIFY -> CONTINUE
- *
- * Pure coroutine engine driven by ScreenOperatorObserver + ScreenOperatorPerformer interfaces so
- * all multi-step workflows, confirmation gates, contact disambiguation, verification, error recovery,
- * and emergency stop run identically on device and in JVM unit tests.
- */
 class ScreenAgentLoop(
     private val observer: ScreenOperatorObserver,
     private val performer: ScreenOperatorPerformer,
     private val taskStore: AutomationTaskStore? = null,
-    private val postActionSettleDelayMs: Long = 350L,
-    private val appLaunchSettleDelayMs: Long = 650L
+    private val postActionSettleDelayMs: Long = 550L,
+    private val appLaunchSettleDelayMs: Long = 2200L
 ) {
     private val _statusFlow = MutableStateFlow(AutomationAgentStatusSnapshot())
     val statusFlow: StateFlow<AutomationAgentStatusSnapshot> = _statusFlow.asStateFlow()
@@ -105,7 +97,6 @@ class ScreenAgentLoop(
         currentLogs.clear()
         disambiguationCandidates = emptyList()
 
-        // Gate 1: User toggle & permission check
         if (!settings.screenAutomationEnabled || !settings.permissions.screenAutomation) {
             return failWith(
                 plan = plan,
@@ -174,7 +165,6 @@ class ScreenAgentLoop(
             )
         }
 
-        // Record approval and advance past ASK_CONFIRMATION step
         currentLogs.add(
             StepExecutionLog(
                 stepIndex = nextStepIndex,
@@ -211,7 +201,6 @@ class ScreenAgentLoop(
             )
         }
 
-        // Update current step's targetText with exact resolved contact label
         val updatedSteps = plan.steps.toMutableList()
         if (nextStepIndex in updatedSteps.indices) {
             updatedSteps[nextStepIndex] = updatedSteps[nextStepIndex].copy(
@@ -241,7 +230,6 @@ class ScreenAgentLoop(
 
             val step = plan.steps[nextStepIndex]
 
-            // Confirmation gate BEFORE irreversible steps (never auto-send messages/payments)
             if (step.action == AutomationActionType.ASK_CONFIRMATION) {
                 if (settings.confirmBeforeSensitiveActions) {
                     val prompt = if (isHindi) {
@@ -272,7 +260,6 @@ class ScreenAgentLoop(
                 }
             }
 
-            // OBSERVE
             _statusFlow.value = AutomationAgentStatusSnapshot(
                 state = AutomationAgentState.OBSERVING,
                 activePlanSummary = plan.summary,
@@ -282,6 +269,7 @@ class ScreenAgentLoop(
             )
 
             var snapshot = if (step.action != AutomationActionType.OPEN_APP &&
+                step.action != AutomationActionType.OPEN_URL &&
                 step.action != AutomationActionType.OPEN_SETTINGS_PANEL &&
                 observer.hasAccessibilityAccess()
             ) {
@@ -295,13 +283,11 @@ class ScreenAgentLoop(
 
             if (performer.isEmergencyStopped()) return stop()
 
-            // Safety Guard Check
             val (safe, safetyReason) = AutomationSafetyGuard.canSafelyAutomate(snapshot, step)
             if (!safe) {
                 return failWith(plan, AutomationAgentState.ERROR, safetyReason, safetyReason)
             }
 
-            // Disambiguation check (e.g. multiple "Rahul" contacts in WhatsApp)
             if (step.disambiguateMultipleMatches) {
                 val matches = ScreenNodeResolver.findMatchingContactRows(snapshot, step.targetText)
                 if (matches.size > 1) {
@@ -331,7 +317,6 @@ class ScreenAgentLoop(
                 }
             }
 
-            // READ_SCREEN handles observation output cleanly without extra retries
             if (step.action == AutomationActionType.READ_SCREEN) {
                 val summary = ScreenNodeResolver.summarizeSnapshot(snapshot, preferHindi = isHindi)
                 lastScreenReading = summary
@@ -350,7 +335,6 @@ class ScreenAgentLoop(
                 continue
             }
 
-            // ACT + VERIFY with safe retry/recovery (never auto-retry irreversible taps)
             _statusFlow.value = AutomationAgentStatusSnapshot(
                 state = AutomationAgentState.EXECUTING,
                 activePlanSummary = plan.summary,
@@ -362,7 +346,7 @@ class ScreenAgentLoop(
             var stepSuccess = false
             var stepVerified = false
             var lastExecResult = ActionExecutionResult(false, "NONE", "Not executed")
-            val attemptsAllowed = if (AutomationSafetyGuard.isIrreversibleStep(step)) 1 else (step.maxRetries + 1).coerceAtLeast(1)
+            val attemptsAllowed = if (AutomationSafetyGuard.isIrreversibleStep(step)) 1 else (step.maxRetries + 1).coerceAtLeast(2)
 
             for (attempt in 0 until attemptsAllowed) {
                 if (performer.isEmergencyStopped()) return stop()
@@ -377,17 +361,18 @@ class ScreenAgentLoop(
                     step = step,
                     snapshot = snapshot,
                     isHindi = isHindi,
-                    targetPackage = plan.targetPackage
+                    targetPackage = plan.targetPackage,
+                    settings = settings
                 )
                 if (!lastExecResult.succeeded) {
                     continue
                 }
 
-                // Wait for UI settle before VERIFY
-                val settleMs = if (step.action == AutomationActionType.OPEN_APP || step.action == AutomationActionType.OPEN_SETTINGS_PANEL) {
-                    appLaunchSettleDelayMs
-                } else {
-                    postActionSettleDelayMs
+                val settleMs = when (step.action) {
+                    AutomationActionType.OPEN_APP,
+                    AutomationActionType.OPEN_URL,
+                    AutomationActionType.OPEN_SETTINGS_PANEL -> appLaunchSettleDelayMs
+                    else -> postActionSettleDelayMs
                 }
                 if (settleMs > 0) delay(settleMs)
 
@@ -405,7 +390,6 @@ class ScreenAgentLoop(
                     stepVerified = true
                     break
                 }
-                // Irreversible step executed — never repeat automatically even if UI hasn't reflected text yet
                 if (AutomationSafetyGuard.isIrreversibleStep(step)) {
                     stepSuccess = true
                     stepVerified = false
@@ -441,7 +425,6 @@ class ScreenAgentLoop(
             nextStepIndex++
         }
 
-        // COMPLETED
         activePlan = null
         disambiguationCandidates = emptyList()
         val reading = lastScreenReading
@@ -481,7 +464,8 @@ class ScreenAgentLoop(
         step: AutomationStep,
         snapshot: ScreenSnapshot,
         isHindi: Boolean,
-        targetPackage: String
+        targetPackage: String,
+        settings: YaduSettings
     ): ActionExecutionResult {
         return when (step.action) {
             AutomationActionType.OPEN_APP -> {
@@ -509,7 +493,6 @@ class ScreenAgentLoop(
                 )
             }
             AutomationActionType.TAP_NODE -> {
-                // Special handling for system toggles (e.g. Wi-Fi on/off)
                 if (step.inputText.equals("on", ignoreCase = true) || step.inputText.equals("off", ignoreCase = true)) {
                     val toggle = ScreenNodeResolver.findToggleSwitch(snapshot, step.targetText)
                     if (toggle != null) {
@@ -560,13 +543,19 @@ class ScreenAgentLoop(
             AutomationActionType.DOUBLE_TAP_COORDINATE -> performer.doubleTapCoordinate(step.x, step.y)
             AutomationActionType.LONG_PRESS_COORDINATE -> performer.longPressCoordinate(step.x, step.y)
             AutomationActionType.TYPE_TEXT -> {
-                val editable = ScreenNodeResolver.findEditableInput(snapshot, step.targetText)
+                var editable = ScreenNodeResolver.findEditableInput(snapshot, step.targetText)
                     ?: ScreenNodeResolver.findSearchInputOrButton(snapshot)
+                if (editable != null && !editable.editable && editable.clickable) {
+                    performer.clickElement(editable)
+                    delay(700L)
+                    if (observer.hasAccessibilityAccess()) {
+                        val refreshed = observer.observeScreen(includeOcrFallback = settings.enableLocalOcrFallback)
+                        editable = ScreenNodeResolver.findEditableInput(refreshed, step.targetText)
+                            ?: ScreenNodeResolver.findSearchInputOrButton(refreshed)
+                    }
+                }
                 if (editable != null && editable.editable) {
                     performer.setText(editable, step.inputText)
-                } else if (editable != null && editable.clickable) {
-                    performer.clickElement(editable)
-                    ActionExecutionResult(false, "FOCUS_INPUT", "Tapped input trigger; awaiting editable field.")
                 } else {
                     ActionExecutionResult(false, "TYPE_TEXT", "No active editable text box found on screen.")
                 }
@@ -608,7 +597,6 @@ class ScreenAgentLoop(
 
     private suspend fun verifyStepOutcome(step: AutomationStep, settings: YaduSettings): Boolean {
         if (!observer.hasAccessibilityAccess()) {
-            // Without accessibility window inspection (e.g. non-UI app launch only), trust package launch result
             return step.action == AutomationActionType.OPEN_APP || step.action == AutomationActionType.OPEN_SETTINGS_PANEL
         }
         val after = observer.observeScreen(includeOcrFallback = settings.enableLocalOcrFallback)
@@ -626,7 +614,6 @@ class ScreenAgentLoop(
             val expected = step.expectedTextOnScreen.trim().lowercase(Locale.ENGLISH)
             val allText = after.allVisibleLabels().joinToString(" ").lowercase(Locale.ENGLISH)
             if (allText.isNotEmpty() && !allText.contains(expected)) {
-                // Allow partial token match for search queries / multi-word phrases
                 val tokens = expected.split(Regex("\\s+")).filter { it.length >= 3 }
                 if (tokens.isNotEmpty() && tokens.none { allText.contains(it) }) {
                     return false
