@@ -766,8 +766,9 @@ class SpotifyController(
                 readTimeout = 5000
                 setRequestProperty("Authorization", "Bearer $accessToken")
             }
-            if (conn?.responseCode == 200) {
-                val obj = JSONObject(conn!!.inputStream.bufferedReader().use { it.readText() })
+            val activeConn = conn
+            if (activeConn?.responseCode == 200) {
+                val obj = JSONObject(activeConn.inputStream.bufferedReader().use { it.readText() })
                 val item = obj.optJSONObject("item")
                 val title = item?.optString("name", "").orEmpty()
                 val artists = item?.optJSONArray("artists")

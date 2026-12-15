@@ -46,10 +46,17 @@ class ScreenAgentLoop(
     private val _statusFlow = MutableStateFlow(AutomationAgentStatusSnapshot())
     val statusFlow: StateFlow<AutomationAgentStatusSnapshot> = _statusFlow.asStateFlow()
 
+    @Volatile
     private var activePlan: AutomationPlan? = null
+    @Volatile
     private var nextStepIndex: Int = 0
-    private val currentLogs = mutableListOf<StepExecutionLog>()
+    private val currentLogs: MutableList<StepExecutionLog> =
+        java.util.Collections.synchronizedList(mutableListOf())
+    @Volatile
     private var disambiguationCandidates: List<String> = emptyList()
+
+    private fun snapshotLogs(): List<StepExecutionLog> =
+        synchronized(currentLogs) { currentLogs.toList() }
 
     fun hasPendingInteraction(): Boolean {
         val s = _statusFlow.value.state
@@ -70,11 +77,12 @@ class ScreenAgentLoop(
         activePlan = null
         nextStepIndex = 0
         disambiguationCandidates = emptyList()
+        val logs = snapshotLogs()
         _statusFlow.value = AutomationAgentStatusSnapshot(
             state = AutomationAgentState.STOPPED,
             activePlanSummary = plan?.summary.orEmpty(),
             currentStepLabel = "Stopped by user",
-            completedSteps = currentLogs.count { it.succeeded },
+            completedSteps = logs.count { it.succeeded },
             totalSteps = plan?.steps?.size ?: 0,
             lastResultMessage = "Automation stopped immediately."
         )
@@ -86,7 +94,7 @@ class ScreenAgentLoop(
             messageDisplay = "Screen automation stopped immediately.",
             messageSpeech = "Automation rok diya hai.",
             plan = plan,
-            stepLogs = currentLogs.toList()
+            stepLogs = logs
         )
     }
 
@@ -631,11 +639,12 @@ class ScreenAgentLoop(
     ): AutomationOutcome {
         activePlan = null
         disambiguationCandidates = emptyList()
+        val logs = snapshotLogs()
         _statusFlow.value = AutomationAgentStatusSnapshot(
             state = state,
             activePlanSummary = plan.summary,
             currentStepLabel = display,
-            completedSteps = currentLogs.count { it.succeeded },
+            completedSteps = logs.count { it.succeeded },
             totalSteps = plan.steps.size,
             lastResultMessage = display
         )
@@ -645,14 +654,15 @@ class ScreenAgentLoop(
             messageDisplay = display,
             messageSpeech = speech,
             plan = plan,
-            stepLogs = currentLogs.toList(),
+            stepLogs = logs,
             missingPermission = missingPermission
         )
     }
 
     private suspend fun persistTask(plan: AutomationPlan, state: AutomationAgentState, errorDetail: String) {
         val store = taskStore ?: return
-        val logsSummary = currentLogs.joinToString(" | ") {
+        val logs = snapshotLogs()
+        val logsSummary = logs.joinToString(" | ") {
             "#${it.stepIndex}:${it.action.name}=${if (it.succeeded) "OK" else "FAIL"}"
         }
         runCatching {
@@ -665,7 +675,7 @@ class ScreenAgentLoop(
                     status = state.name,
                     planSummary = plan.summary,
                     stepCount = plan.steps.size,
-                    completedSteps = currentLogs.count { it.succeeded },
+                    completedSteps = logs.count { it.succeeded },
                     errorDetail = errorDetail,
                     logsSummary = logsSummary
                 )

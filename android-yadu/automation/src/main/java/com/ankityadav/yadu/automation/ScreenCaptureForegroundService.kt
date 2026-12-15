@@ -52,8 +52,9 @@ class ScreenCaptureForegroundService : Service() {
         super.onCreate()
         instance = this
         createNotificationChannel()
-        captureThread = HandlerThread("yadu_screen_ocr").apply { start() }
-        captureHandler = Handler(captureThread!!.looper)
+        val thread = HandlerThread("yadu_screen_ocr").apply { start() }
+        captureThread = thread
+        captureHandler = Handler(thread.looper)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
